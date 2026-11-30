@@ -2,7 +2,7 @@ using UnityEngine;
 using System.Collections.Generic;
 
 /// <summary>
-/// Настройки леса. Чаща, лес, роща, граница леса.
+/// Настройки леса. Чаща, темный лес, лес, роща, граница леса.
 /// Плотность и слоты размещения лежат здесь.
 /// Файл создаёт Leshiy.
 /// </summary>
@@ -26,10 +26,13 @@ public class Forest : ScriptableObject
     }
 
     [Header("Чаща")]
-    public Area thicket = MakeArea("Чаща", 0.85f, 0.35f, 0.5f, 0.15f, 0.65f);
+    public Area thicket = MakeArea("Чаща", 0.55f, 0.35f, 0.5f, 0.15f, 0.65f);
+
+    [Header("Темный лес (Воющая пуща) — между чащей и лесом")]
+    public Area darkForest = MakeArea("Темный лес", 0.45f, 0.24f, 0.4f, 0.2f, 0.75f);
 
     [Header("Лес")]
-    public Area forest = MakeArea("Лес", 0.55f, 0.2f, 0.3f, 0.25f, 0.85f);
+    public Area forest = MakeArea("Лес", 0.35f, 0.12f, 0.3f, 0.25f, 0.85f);
 
     [Header("Роща")]
     public Area grove = MakeArea("Роща", 0.12f, 0.08f, 0.15f, 0.2f, 0.95f);
@@ -44,6 +47,8 @@ public class Forest : ScriptableObject
         switch (zone)
         {
             case NaturePlacement.Zone.Thicket: return thicket;
+            case NaturePlacement.Zone.DarkForest:
+                return darkForest != null && darkForest.slots != null && darkForest.slots.Count > 0 ? darkForest : thicket;
             case NaturePlacement.Zone.Forest: return forest;
             case NaturePlacement.Zone.Grove: return grove;
             case NaturePlacement.Zone.ForestBorder: return border;

@@ -362,7 +362,10 @@ public class NpcPerception : MonoBehaviour
     {
         if (target == null) return false;
         Vector3 a = Eye;
-        Vector3 b = target.position + playerEyeOffset;
+        var stealth = target.GetComponent<PlayerStealth>();
+        Vector3 targetOffset = stealth != null && stealth.IsSlowSneaking
+            ? Vector3.up * stealth.SneakSightHeight : playerEyeOffset;
+        Vector3 b = target.position + targetOffset;
 
         if (useFogConceal && _stalker != null &&
             _stalker.IsConcealedAt(target.position, transform.position))

@@ -655,21 +655,20 @@ public class MapLayout : MonoBehaviour
             int dist = (Mathf.Abs(dq) + Mathf.Abs(dr) + Mathf.Abs(dq + dr)) / 2;
             if (dist > radius) continue;
             var zone = RegionLayout.ZoneForHex(q, r);
-            bool road = RegionLayout.IsRoadHex(q, r);
-            var col = HexZoneColor(zone, road);
+            var col = HexZoneColor(zone);
             var center = HexToWorld(q, r, size);
             center.y = 0.2f;
             DrawHexFoot(center, size * 0.92f, col);
         }
     }
 
-    static Color HexZoneColor(NaturePlacement.Zone z, bool road)
+    static Color HexZoneColor(NaturePlacement.Zone z)
     {
-        if (road) return new Color(0.45f, 0.36f, 0.22f, 0.35f);
         switch (z)
         {
             case NaturePlacement.Zone.Grove: return new Color(0.55f, 0.78f, 0.35f, 0.28f);
             case NaturePlacement.Zone.Thicket: return new Color(0.08f, 0.22f, 0.1f, 0.4f);
+            case NaturePlacement.Zone.DarkForest: return new Color(0.07f, 0.17f, 0.14f, 0.4f);
             case NaturePlacement.Zone.Clearing: return new Color(0.75f, 0.72f, 0.4f, 0.3f);
             default: return new Color(0.22f, 0.48f, 0.22f, 0.25f);
         }

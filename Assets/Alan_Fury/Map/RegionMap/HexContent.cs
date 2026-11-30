@@ -14,8 +14,21 @@ public class HexContent : MonoBehaviour
     public bool avoidRoad = true;
     [Tooltip("Половина ширины дороги в долях радиуса гекса.")]
     public float roadClear = 0.22f;
+    [Tooltip("Минимальное расстояние между объектами одного слота, в долях радиуса гекса. 0 — без проверки.")]
+    [Range(0f, 0.5f)]
+    public float minSpacing = 0.12f;
 
     public void Generate(int seed, float hexSize, float topY, bool hasRoad, Vector3 roadDir)
+    {
+        Generate(seed, hexSize, topY, hasRoad, roadDir, null, null);
+    }
+
+    /// <summary>
+    /// groundY(мировая точка) — верх земли под точкой (мировой Y), null → topY.
+    /// blocked(мировая точка) — true, если место занято (дорога, маркер), null → старая прямая дорога по roadDir.
+    /// </summary>
+    public void Generate(int seed, float hexSize, float topY, bool hasRoad, Vector3 roadDir,
+        System.Func<Vector3, float> groundY, System.Func<Vector3, bool> blocked)
     {
         ClearGenerated();
         var baseT = transform.Find("Base");
@@ -30,6 +43,9 @@ public class HexContent : MonoBehaviour
         dir.Normalize();
         float clear = hexSize * roadClear;
 
+        float spacing = hexSize * minSpacing;
+        var placed = new List<Vector3>(16);
+
         for (int i = 0; i < places.Count; i++)
         {
             var place = places[i];
@@ -38,18 +54,52 @@ public class HexContent : MonoBehaviour
             int lo = Mathf.Max(0, place.minCount);
             int hi = Mathf.Max(lo, place.maxCount);
             int count = rnd.Next(lo, hi + 1);
+            placed.Clear();
             for (int n = 0; n < count; n++)
             {
-                var local = Sample(rnd, hexSize, place.minRadius, place.maxRadius);
-                if (hasRoad && avoidRoad && HitsRoad(local, dir, clear))
+                bool ok = false;
+                var local = Vector3.zero;
+                // Несколько попыток: мимо дороги/маркера и не ближе minSpacing к соседям.
+                for (int attempt = 0; attempt < 8 && !ok; attempt++)
                 {
-                    local = PushOffRoad(local, dir, clear);
-                    if (HitsRoad(local, dir, clear * 0.85f)) continue;
+                    local = Sample(rnd, hexSize, place.minRadius, place.maxRadius);
+                    if (blocked != null)
+                    {
+                        if (blocked(transform.TransformPoint(local))) continue;
+                    }
+                    else if (hasRoad && avoidRoad && HitsRoad(local, dir, clear))
+                    {
+                        local = PushOffRoad(local, dir, clear);
+                        if (HitsRoad(local, dir, clear * 0.85f)) continue;
+                    }
+                    if (TooClose(placed, local, spacing)) continue;
+                    ok = true;
                 }
+                if (!ok) continue;
+                placed.Add(local);
                 local.y = topY + 0.02f;
+                if (groundY != null)
+                {
+                    // Верх реальной призмы под точкой (края гекса сглажены к соседям и бывают ниже/выше центра).
+                    var w = transform.TransformPoint(local);
+                    w.y = groundY(w) + 0.02f;
+                    local.y = transform.InverseTransformPoint(w).y;
+                }
                 Spawn(place, rnd, local);
             }
         }
+    }
+
+    static bool TooClose(List<Vector3> placed, Vector3 p, float minDist)
+    {
+        if (minDist <= 0f) return false;
+        float d2 = minDist * minDist;
+        for (int i = 0; i < placed.Count; i++)
+        {
+            float dx = placed[i].x - p.x, dz = placed[i].z - p.z;
+            if (dx * dx + dz * dz < d2) return true;
+        }
+        return false;
     }
 
     void Spawn(HexPlace place, System.Random rnd, Vector3 local)

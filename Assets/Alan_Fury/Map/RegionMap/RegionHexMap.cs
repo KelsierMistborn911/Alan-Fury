@@ -48,6 +48,10 @@ public class RegionHexMap : MonoBehaviour
     [Header("Типы гексов")]
     [Tooltip("Один файл со всеми типами. Alan Fury → Create Hex Types.")]
     public HexTypes hexTypesAsset;
+    [Tooltip("Отступ объектов гекса (ёлки, дома) от края ленты дороги, в мире.")]
+    public float contentRoadMargin = 0.12f;
+    [Tooltip("Свободный круг вокруг маркера места в центре гекса (деревня, храм, пуща…), в мире.")]
+    public float contentMarkerClear = 0.4f;
 
     private readonly List<HexCell> _cells = new List<HexCell>(256);
     private HexCell _selected;
@@ -86,6 +90,18 @@ public class RegionHexMap : MonoBehaviour
     HexCell _cemetery;
     HexCell _swamp;
     readonly List<HexCell> _road = new List<HexCell>();
+
+    // Малые призмы (sub_sq_sr, N=7 на региональный гекс): ключ — малые axial-координаты.
+    readonly Dictionary<Vector2Int, GameObject> _smallCells = new Dictionary<Vector2Int, GameObject>(1400);
+    Dictionary<Vector2Int, HexCell> _groups;
+    // Цепочка малых гексов, по центрам которых идёт лента дороги (деревня → храм).
+    readonly List<Vector2Int> _roadSmall = new List<Vector2Int>();
+
+    [Header("Дорога")]
+    [Tooltip("Ширина ленты дороги в долях малого гекса. Было 0.85 (≈0.57 при hexSize=2), стало вдвое тоньше.")]
+    public float roadWidthSmall = 0.425f;
+    [Tooltip("Подъём ленты над верхом малой призмы.")]
+    public float roadLift = 0.03f;
 
     void Start()
     {
@@ -216,7 +232,9 @@ public class RegionHexMap : MonoBehaviour
         GUI.Box(r, "");
 
         float y = r.y + 8;
-        string name = _selected.kind;
+        string name = _selected == _howling
+            ? RegionLayout.VegetationKindAt(_selected.q, _selected.r) + " (" + _selected.kind + ")"
+            : _selected.kind;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Гекс   q = {_selected.q}    r = {_selected.r}"); y += 20;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Тип    {name}"); y += 20;
         GUI.Label(new Rect(r.x + 10, y, r.width - 20, 20), $"Высота {_selected.height:0.0}"); y += 20;
@@ -244,7 +262,7 @@ public class RegionHexMap : MonoBehaviour
     {
         if (cell == null) return null;
         string k = cell.kind;
-        if (k == "лес" || k == "дорога" || k == "роща" || k == "чаща" || k == "поляна") return null;
+        if (k == "лес" || k == "роща" || k == "чаща" || k == "поляна" || k == "темный лес") return null;
         return k;
     }
 
@@ -259,7 +277,8 @@ public class RegionHexMap : MonoBehaviour
         }
         _moving = true;
         string point = SpecificPointName(_selected);
-        HexSpawnRequest.Set(_selected.q * 3, _selected.r * 3, _selected.height, seed, hexWorldSize, point);
+        var c = RegionLayout.CenterSmall(_selected.q, _selected.r);
+        HexSpawnRequest.Set(c.x, c.y, _selected.height, seed, hexWorldSize, point);
         string scene = mainSceneName;
         if (string.IsNullOrEmpty(scene) || !Application.CanStreamedLevelBeLoaded(scene))
         {
@@ -280,6 +299,7 @@ public class RegionHexMap : MonoBehaviour
     public void Generate()
     {
         Clear();
+        RegionLayout.RegionRadius = radius;
         var rnd = new System.Random(seed);
 
         CreateSmallFieldAndGroup(rnd);
@@ -349,9 +369,11 @@ public class RegionHexMap : MonoBehaviour
                 tag.smallR = sr;
                 tag.isCenter = isCenter;
                 cell.subs.Add(child);
+                _smallCells[new Vector2Int(sq, sr)] = child;
             }
         }
 
+        _groups = groups;
         SmoothEdgeHeights(groups, small);
     }
 
@@ -403,8 +425,9 @@ public class RegionHexMap : MonoBehaviour
         float h = Mathf.Max(heightStep, Mathf.Round(raw / heightStep) * heightStep);
 
         // Позиция клетки — в центре её семёрки
-        int cq = 2 * q - r;
-        int cr = q + 3 * r;
+        var cs = RegionLayout.CenterSmall(q, r);
+        int cq = cs.x;
+        int cr = cs.y;
         var pos = AxialToWorldScaled(cq, cr, small);
         pos.y = h * 0.5f;
 
@@ -527,6 +550,7 @@ public class RegionHexMap : MonoBehaviour
             {
                 case NaturePlacement.Zone.Grove: col = new Color(0.55f, 0.72f, 0.38f); c.kind = "роща"; break;
                 case NaturePlacement.Zone.Thicket: col = new Color(0.18f, 0.32f, 0.16f); c.kind = "чаща"; break;
+                case NaturePlacement.Zone.DarkForest: col = new Color(0.16f, 0.26f, 0.2f); c.kind = "темный лес"; break;
                 case NaturePlacement.Zone.Clearing: col = new Color(0.62f, 0.64f, 0.38f); c.kind = "поляна"; break;
                 default: col = new Color(0.28f, 0.48f, 0.26f); break;
             }
@@ -561,38 +585,32 @@ public class RegionHexMap : MonoBehaviour
         _road.Clear();
         if (_village == null || _temple == null) return;
 
-        int vq = _village.centerSmallQ;
-        int vr = _village.centerSmallR;
-        int tq = _temple.centerSmallQ;
-        int tr = _temple.centerSmallR;
-        var path = HexLine(vq, vr, tq, tr);
-
+        // Road membership is independent of vegetation kind, shared with the world layout.
+        var path = new List<Vector2Int> { RegionLayout.Village };
+        path.AddRange(RegionLayout.Road);
+        path.Add(RegionLayout.Temple);
         float sum = 0f;
-        int n = 0;
-        for (int i = 0; i < path.Count; i++)
+        int count = 0;
+        foreach (var p in path)
         {
-            var cell = FindCellBySmall(path[i].x, path[i].y);
+            var cell = FindCell(p.x, p.y);
             if (cell == null) continue;
             sum += cell.height;
-            n++;
+            count++;
         }
-        if (n == 0) return;
-        float roadH = Mathf.Max(heightStep, Mathf.Round((sum / n) / heightStep) * heightStep);
-
-        for (int i = 0; i < path.Count; i++)
+        if (count == 0) return;
+        float roadH = Mathf.Max(heightStep, Mathf.Round((sum / count) / heightStep) * heightStep);
+        foreach (var p in path)
         {
-            var cell = FindCellBySmall(path[i].x, path[i].y);
+            var cell = FindCell(p.x, p.y);
             if (cell == null) continue;
-            if (!_road.Contains(cell))
-            {
-                SetHexHeight(cell, roadH);
-                cell.road = true;
-                cell.kind = "дорога";
-                cell.baseColor = new Color(0.45f, 0.36f, 0.22f);
-                if (cell.mat != null) cell.mat.color = cell.baseColor;
-                _road.Add(cell);
-            }
+            SetHexHeight(cell, roadH);
+            cell.road = true;
+            cell.roadDir = _temple.go.transform.position - _village.go.transform.position;
+            _road.Add(cell);
         }
+        // Выровненные дорожные гексы снова мягко стыкуем с соседями (как при постройке поля).
+        if (_groups != null) SmoothEdgeHeights(_groups, hexSize / 3f);
     }
 
     HexCell FindCellBySmall(int sq, int sr)
@@ -617,56 +635,218 @@ public class RegionHexMap : MonoBehaviour
         p.y = h * 0.5f;
         cell.go.transform.position = p;
         float small = hexSize / 3f;
-        foreach (Transform child in cell.go.transform)
+        // Видимые призмы — малые гексы в HexField (cell.subs), не дети cell.go.
+        // Раньше выравнивались только дети cell.go (их нет), призмы оставались на старой высоте,
+        // и лента на cell.height проваливалась в более высокие малые гексы.
+        for (int i = 0; i < cell.subs.Count; i++)
         {
-            var mf = child.GetComponent<MeshFilter>();
-            var mc = child.GetComponent<MeshCollider>();
+            var ch = cell.subs[i];
+            if (ch == null) continue;
+            var mf = ch.GetComponent<MeshFilter>();
+            var mc = ch.GetComponent<MeshCollider>();
             if (mf == null) continue;
-            var mesh = HexMesh.Prism(small * 1.008f, h);
+            var mesh = HexMesh.Prism(small * 1.0f, h);
             mf.sharedMesh = mesh;
             if (mc != null) mc.sharedMesh = mesh;
-            var lp = child.localPosition;
-            lp.y = 0f;
-            child.localPosition = lp;
+            var tag = ch.GetComponent<HexSubTag>();
+            float yJitter = tag != null ? ((tag.smallQ * 13 + tag.smallR * 7) & 3) * 0.002f : 0f;
+            var lp = ch.transform.position;
+            lp.y = h * 0.5f + yJitter;
+            ch.transform.position = lp;
         }
+        var bc = cell.go.GetComponent<MeshCollider>();
+        if (bc != null) bc.sharedMesh = HexMesh.Prism(small * 2.5f, h);
         cell.sideNormals = BuildSideNormals(cell.go.transform);
     }
 
+    static readonly int[] SmallDq = { 1, 1, 0, -1, -1, 0 };
+    static readonly int[] SmallDr = { 0, -1, -1, 0, 1, 1 };
+
+    /// <summary>
+    /// Лента дороги по цепочке соседних МАЛЫХ гексов (призм, N=7 на региональный гекс):
+    /// центр малого гекса → центр соседнего малого гекса. Не по центрам больших гексов
+    /// и не вдоль стыков больших. Высота — верх реальной призмы под каждой точкой.
+    /// </summary>
     void DrawRoadRibbon()
     {
         if (_village == null || _temple == null) return;
-        int vq = _village.centerSmallQ;
-        int vr = _village.centerSmallR;
-        int tq = _temple.centerSmallQ;
-        int tr = _temple.centerSmallR;
-        var path = HexLine(vq, vr, tq, tr);
-        if (path.Count < 2) return;
-
         float small = hexSize / 3f;
-        var points = new List<Vector3>();
-        for (int i = 0; i < path.Count; i++)
+        BuildRoadSmallChain();
+        if (_roadSmall.Count < 2) return;
+
+        var points = new List<Vector3>(_roadSmall.Count * 2);
+        for (int i = 0; i < _roadSmall.Count; i++)
         {
-            int sq = path[i].x;
-            int sr = path[i].y;
-            var cell = FindCellBySmall(sq, sr);
-            if (cell == null) continue;
-            float x = small * (Mathf.Sqrt(3f) * sq + Mathf.Sqrt(3f) * 0.5f * sr);
-            float z = small * (1.5f * sr);
-            float y = cell.height * 0.5f + 0.06f;
-            points.Add(transform.InverseTransformPoint(new Vector3(x, y, z)));
+            var key = _roadSmall[i];
+            float top = SmallTop(key);
+            var c = SmallCenter(key.x, key.y, small);
+            c.y = top + roadLift;
+            points.Add(transform.InverseTransformPoint(c));
+            if (i + 1 < _roadSmall.Count)
+            {
+                // На общей грани двух малых гексов — по более высокой призме: лента не уходит под соседа.
+                var next = _roadSmall[i + 1];
+                var e = (c + SmallCenter(next.x, next.y, small)) * 0.5f;
+                e.y = Mathf.Max(top, SmallTop(next)) + roadLift;
+                points.Add(transform.InverseTransformPoint(e));
+            }
         }
-        if (points.Count < 2) return;
 
         var go = new GameObject("Road");
         go.transform.SetParent(transform, false);
         var mf = go.AddComponent<MeshFilter>();
         var mr = go.AddComponent<MeshRenderer>();
-        mf.sharedMesh = RibbonMesh(points, small * 0.85f);
+        mf.sharedMesh = RibbonMesh(points, small * roadWidthSmall);
+        mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         var mat = hexMaterial != null ? new Material(hexMaterial) : new Material(Shader.Find("Universal Render Pipeline/Lit"));
         if (mat.shader == null || mat.shader.name.Contains("Error"))
             mat = new Material(Shader.Find("Standard"));
         mat.color = new Color(0.45f, 0.36f, 0.22f);
         mr.sharedMaterial = mat;
+    }
+
+    Vector3 SmallCenter(int sq, int sr, float small)
+    {
+        var go = _smallCells.TryGetValue(new Vector2Int(sq, sr), out var g) ? g : null;
+        if (go != null) { var p = go.transform.position; p.y = 0f; return p; }
+        return AxialToWorldScaled(sq, sr, small); // призмы ставятся в мировых координатах поля
+    }
+
+    /// <summary>Верх реальной малой призмы в мире (меш + позиция), после выравнивания и сглаживания.</summary>
+    float SmallTop(Vector2Int key)
+    {
+        if (_smallCells.TryGetValue(key, out var go) && go != null)
+        {
+            var mf = go.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null)
+                return go.transform.TransformPoint(new Vector3(0f, mf.sharedMesh.bounds.max.y, 0f)).y;
+            return go.transform.position.y;
+        }
+        return 0f;
+    }
+
+    HexCell ParentOfSmall(Vector2Int key)
+    {
+        if (_smallCells.TryGetValue(key, out var go) && go != null)
+        {
+            var tag = go.GetComponent<HexSubTag>();
+            if (tag != null) return tag.parentCell;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Для каждой пары соседних дорожных региональных гексов — кратчайший путь по соседним малым гексам
+    /// от центрального малого одного до центрального малого другого (A*). Шаг внутри пары — 1,
+    /// выход в чужой большой гекс — дорого; малые гексы, у которых соседи из третьего большого гекса
+    /// (стык трёх больших), и отход от оси центр→центр — штраф. Так лента идёт центр→центр
+    /// малых гексов поперёк стыка больших, а не вдоль него.
+    /// </summary>
+    void BuildRoadSmallChain()
+    {
+        _roadSmall.Clear();
+        if (_road.Count == 0) return;
+        float small = hexSize / 3f;
+        var start = new Vector2Int(_road[0].centerSmallQ, _road[0].centerSmallR);
+        _roadSmall.Add(start);
+        for (int i = 0; i + 1 < _road.Count; i++)
+        {
+            var a = _road[i];
+            var b = _road[i + 1];
+            var from = new Vector2Int(a.centerSmallQ, a.centerSmallR);
+            var to = new Vector2Int(b.centerSmallQ, b.centerSmallR);
+            var seg = SmallPath(from, to, a, b, small);
+            for (int k = 1; k < seg.Count; k++)
+                if (_roadSmall[_roadSmall.Count - 1] != seg[k]) _roadSmall.Add(seg[k]);
+        }
+    }
+
+    List<Vector2Int> SmallPath(Vector2Int from, Vector2Int to, HexCell a, HexCell b, float small)
+    {
+        var result = new List<Vector2Int>();
+        if (!_smallCells.ContainsKey(from) || !_smallCells.ContainsKey(to))
+        {
+            result.Add(from);
+            result.Add(to);
+            return result;
+        }
+        var axisA = AxialToWorldScaled(from.x, from.y, 1f);
+        var axisB = AxialToWorldScaled(to.x, to.y, 1f);
+        var open = new List<Vector2Int> { from };
+        var g = new Dictionary<Vector2Int, float> { [from] = 0f };
+        var came = new Dictionary<Vector2Int, Vector2Int>();
+        var closed = new HashSet<Vector2Int>();
+        int guard = 4000;
+        while (open.Count > 0 && guard-- > 0)
+        {
+            int bi = 0;
+            float bf = float.MaxValue;
+            for (int i = 0; i < open.Count; i++)
+            {
+                var o = open[i];
+                float f = g[o] + HexDist(o.x, o.y, to.x, to.y);
+                if (f < bf - 1e-5f || (Mathf.Abs(f - bf) <= 1e-5f && (o.x < open[bi].x || (o.x == open[bi].x && o.y < open[bi].y))))
+                {
+                    bf = f;
+                    bi = i;
+                }
+            }
+            var cur = open[bi];
+            open.RemoveAt(bi);
+            if (cur == to) break;
+            if (!closed.Add(cur)) continue;
+            for (int d = 0; d < 6; d++)
+            {
+                var n = new Vector2Int(cur.x + SmallDq[d], cur.y + SmallDr[d]);
+                if (!_smallCells.ContainsKey(n) || closed.Contains(n)) continue;
+                var owner = ParentOfSmall(n);
+                float step = 1f;
+                if (owner != a && owner != b) step += 3f;               // чужой большой гекс — объезд дорогой ценой
+                if (IsTripleJoint(n, a, b)) step += 0.6f;               // угол трёх больших гексов
+                var w = AxialToWorldScaled(n.x, n.y, 1f);
+                step += 0.35f * DistToSegmentXZ(w, axisA, axisB);       // держимся оси центр→центр
+                float ng = g[cur] + step;
+                if (g.TryGetValue(n, out var old) && old <= ng) continue;
+                g[n] = ng;
+                came[n] = cur;
+                open.Add(n);
+            }
+        }
+        if (!came.ContainsKey(to))
+        {
+            result.Add(from);
+            result.Add(to);
+            return result;
+        }
+        var c = to;
+        result.Add(c);
+        while (c != from)
+        {
+            c = came[c];
+            result.Add(c);
+        }
+        result.Reverse();
+        return result;
+    }
+
+    bool IsTripleJoint(Vector2Int key, HexCell a, HexCell b)
+    {
+        for (int d = 0; d < 6; d++)
+        {
+            var o = ParentOfSmall(new Vector2Int(key.x + SmallDq[d], key.y + SmallDr[d]));
+            if (o != null && o != a && o != b) return true;
+        }
+        return false;
+    }
+
+    static float DistToSegmentXZ(Vector3 p, Vector3 a, Vector3 b)
+    {
+        float abx = b.x - a.x, abz = b.z - a.z;
+        float apx = p.x - a.x, apz = p.z - a.z;
+        float ab2 = abx * abx + abz * abz;
+        float t = ab2 > 1e-6f ? Mathf.Clamp01((apx * abx + apz * abz) / ab2) : 0f;
+        float dx = p.x - (a.x + abx * t), dz = p.z - (a.z + abz * t);
+        return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
     static Mesh RibbonMesh(List<Vector3> line, float width)
@@ -795,15 +975,60 @@ public class RegionHexMap : MonoBehaviour
 
     void ApplyHexTypes()
     {
-        if (hexTypesAsset == null) return;
+        // Ссылка в сцене не задана — берём файл, который создаёт Alan Fury → Create Hex Types
+        // (Assets/Alan_Fury/Map/HexTypes/Resources/HexTypes.asset). Сцену не трогаем.
+        var types = hexTypesAsset != null ? hexTypesAsset : Resources.Load<HexTypes>("HexTypes");
+        if (types == null) return;
+        BuildRoadWorldLine();
         for (int i = 0; i < _cells.Count; i++)
-            ApplyType(_cells[i]);
+            ApplyType(types, _cells[i]);
     }
 
-    void ApplyType(HexCell cell)
+    // Лента дороги в мире (центры малых гексов цепочки), для отступа объектов гекса.
+    readonly List<Vector3> _roadWorld = new List<Vector3>();
+
+    void BuildRoadWorldLine()
+    {
+        _roadWorld.Clear();
+        float small = hexSize / 3f;
+        for (int i = 0; i < _roadSmall.Count; i++)
+            _roadWorld.Add(SmallCenter(_roadSmall[i].x, _roadSmall[i].y, small));
+    }
+
+    bool NearRoad(Vector3 w)
+    {
+        if (_roadWorld.Count == 0) return false;
+        float limit = (hexSize / 3f) * roadWidthSmall * 0.5f + contentRoadMargin;
+        if (_roadWorld.Count == 1)
+            return DistToSegmentXZ(w, _roadWorld[0], _roadWorld[0]) < limit;
+        for (int i = 0; i + 1 < _roadWorld.Count; i++)
+            if (DistToSegmentXZ(w, _roadWorld[i], _roadWorld[i + 1]) < limit) return true;
+        return false;
+    }
+
+    bool HasCenterMarker(HexCell cell)
+        => cell == _village || cell == _temple || cell == _cemetery || cell == _swamp || cell == _howling;
+
+    /// <summary>Верх реальной малой призмы под мировой точкой (после выравнивания и сглаживания краёв).</summary>
+    float GroundTopAt(Vector3 w, float fallback)
+    {
+        var key = SmallKeyAt(w);
+        return _smallCells.ContainsKey(key) ? SmallTop(key) : fallback;
+    }
+
+    /// <summary>Малый гекс (axial) под мировой точкой — обратное к AxialToWorldScaled(sq, sr, hexSize/3).</summary>
+    Vector2Int SmallKeyAt(Vector3 w)
+    {
+        float small = hexSize / 3f;
+        float q = (Mathf.Sqrt(3f) / 3f * w.x - w.z / 3f) / small;
+        float r = (2f / 3f * w.z) / small;
+        return HexRound(q, r);
+    }
+
+    void ApplyType(HexTypes types, HexCell cell)
     {
         if (cell == null || cell.go == null) return;
-        var entry = hexTypesAsset.Find(cell.kind);
+        var entry = types.Find(cell.kind);
         if (entry == null || entry.hexPrefab == null) return;
 
         var inst = Instantiate(entry.hexPrefab, cell.go.transform);
@@ -818,7 +1043,22 @@ public class RegionHexMap : MonoBehaviour
         }
         var content = inst.GetComponent<HexContent>();
         if (content != null)
-            content.Generate(SeedFor(cell.q, cell.r), hexSize, cell.height * 0.5f, cell.road, cell.roadDir);
+        {
+            var center = cell.go.transform.position;
+            bool marker = HasCenterMarker(cell);
+            float fallbackTop = cell.height;
+            content.Generate(SeedFor(cell.q, cell.r), hexSize, cell.height * 0.5f, cell.road, cell.roadDir,
+                w => GroundTopAt(w, fallbackTop),
+                w =>
+                {
+                    // Только на своих малых призмах: не на соседнем гексе и не за краем поля.
+                    if (ParentOfSmall(SmallKeyAt(w)) != cell) return true;
+                    if (NearRoad(w)) return true;
+                    if (!marker) return false;
+                    float dx = w.x - center.x, dz = w.z - center.z;
+                    return dx * dx + dz * dz < contentMarkerClear * contentMarkerClear;
+                });
+        }
     }
 
     static List<Vector2Int> HexLine(int q0, int r0, int q1, int r1)
@@ -1017,6 +1257,10 @@ public class RegionHexMap : MonoBehaviour
             if (c.go != null) Destroy(c.go);
         _cells.Clear();
         _road.Clear();
+        _smallCells.Clear();
+        _roadSmall.Clear();
+        _roadWorld.Clear();
+        _groups = null;
         _selected = null;
         _howling = null;
         _village = null;
@@ -1112,12 +1356,22 @@ public static class RegionLayout
     public static Vector2Int Howling;
     public static readonly List<Vector2Int> Road = new List<Vector2Int>();
 
+    static readonly HashSet<Vector2Int> _roadGroves = new HashSet<Vector2Int>();
+    public const float RoadNeighborGroveChance = 0.8f;
+
     static List<Vector3> _roadLine;
     static float _roadLineSize = -1f;
+
+    /// <summary>Радиус карты региона (RegionHexMap.radius). Поле малых гексов: span = radius*2+2.</summary>
+    public static int RegionRadius = 9;
+    static readonly Dictionary<Vector2Int, int> _regionSubs = new Dictionary<Vector2Int, int>(256);
+    static readonly HashSet<Vector2Int> _edgeHexes = new HashSet<Vector2Int>();
+    static int _edgeForRadius = int.MinValue;
 
     public static void Build(int seed)
     {
         Seed = seed;
+        BuildEdge();
         var rnd = new System.Random(seed);
         int shift = rnd.Next(-2, 3);
         Village = new Vector2Int(-4 + shift, 2);
@@ -1152,6 +1406,24 @@ public static class RegionLayout
         RegionHexMap.HowlingQ = Howling.x;
         RegionHexMap.HowlingR = Howling.y;
 
+        // Roll once per distinct adjacent hex, never once per touching road segment.
+        // Use the regional RNG after site placement so all existing site coordinates stay unchanged.
+        _roadGroves.Clear();
+        var considered = new HashSet<Vector2Int>();
+        foreach (var p in Road)
+        {
+            if (!IsSite(p) && BaseZoneForHex(p.x, p.y) == NaturePlacement.Zone.Forest)
+                _roadGroves.Add(p);
+        }
+        foreach (var p in Road)
+            for (int d = 0; d < 6; d++)
+            {
+                var n = HexNeighbor(p.x, p.y, d);
+                if (Road.Contains(n) || IsSite(n) || !considered.Add(n)) continue;
+                if (BaseZoneForHex(n.x, n.y) != NaturePlacement.Zone.Forest) continue;
+                if (rnd.NextDouble() < RoadNeighborGroveChance) _roadGroves.Add(n);
+            }
+
         _roadLine = null;
         _roadLineSize = -1f;
     }
@@ -1170,8 +1442,15 @@ public static class RegionLayout
 
     static List<Vector3> BuildRoadLine(float hexSize, bool scaled = false)
     {
-        int scale = scaled ? SuperScale : 1;
-        var path = HexLine(Village.x * scale, Village.y * scale, Temple.x * scale, Temple.y * scale);
+        List<Vector2Int> path;
+        if (scaled)
+        {
+            var a = CenterSmall(Village.x, Village.y);
+            var b = CenterSmall(Temple.x, Temple.y);
+            path = HexLine(a.x, a.y, b.x, b.y);
+        }
+        else
+            path = HexLine(Village.x, Village.y, Temple.x, Temple.y);
         var knots = new List<Vector3>(path.Count);
         for (int i = 0; i < path.Count; i++)
         {
@@ -1225,6 +1504,52 @@ public static class RegionLayout
             (-p0 + 3f * p1 - 3f * p2 + p3) * t3);
     }
 
+    /// <summary>
+    /// Края карты региона: те же семёрки малых гексов, что строит RegionHexMap (N=7, span = radius*2+2).
+    /// Край = неполный гекс (меньше 7 малых) или гекс, у которого хоть один сосед отсутствует или неполный.
+    /// При radius=9: 199 гексов, из них 84 краевых (48 полных + 36 обрезков). Не зависит от сида.
+    /// </summary>
+    static void BuildEdge()
+    {
+        int radius = Mathf.Max(1, RegionRadius);
+        if (_edgeForRadius == radius && _regionSubs.Count > 0) return;
+        _edgeForRadius = radius;
+        _regionSubs.Clear();
+        _edgeHexes.Clear();
+        int span = radius * 2 + 2;
+        for (int sq = -span; sq <= span; sq++)
+        {
+            int r1 = Mathf.Max(-span, -sq - span);
+            int r2 = Mathf.Min(span, -sq + span);
+            for (int sr = r1; sr <= r2; sr++)
+            {
+                var key = new Vector2Int(Mathf.RoundToInt((3f * sq + sr) / 7f), Mathf.RoundToInt((-sq + 2f * sr) / 7f));
+                _regionSubs.TryGetValue(key, out int c);
+                _regionSubs[key] = c + 1;
+            }
+        }
+        foreach (var kv in _regionSubs)
+        {
+            bool edge = kv.Value < 7;
+            for (int d = 0; d < 6 && !edge; d++)
+            {
+                var n = HexNeighbor(kv.Key.x, kv.Key.y, d);
+                if (!_regionSubs.TryGetValue(n, out int nc) || nc < 7) edge = true;
+            }
+            if (edge) _edgeHexes.Add(kv.Key);
+        }
+    }
+
+    /// <summary>Региональный гекс на краю карты (или за её пределами).</summary>
+    public static bool IsEdgeHex(int q, int r)
+    {
+        var p = new Vector2Int(q, r);
+        if (_regionSubs.Count == 0) BuildEdge();
+        return _edgeHexes.Contains(p) || !_regionSubs.ContainsKey(p);
+    }
+
+    public static int EdgeHexCount => _edgeHexes.Count;
+
     public static bool IsRoadHex(int q, int r)
     {
         var p = new Vector2Int(q, r);
@@ -1239,33 +1564,43 @@ public static class RegionLayout
         if (p == Cemetery) return "погост";
         if (p == Swamp) return "болото";
         if (p == Howling) return "Воющая пуща";
-        if (Road.Contains(p)) return "дорога";
-        return "лес";
+        switch (ZoneForHex(q, r))
+        {
+            case NaturePlacement.Zone.Grove: return "роща";
+            case NaturePlacement.Zone.Thicket: return "чаща";
+            case NaturePlacement.Zone.DarkForest: return "темный лес";
+            case NaturePlacement.Zone.Clearing: return "поляна";
+            default: return "лес";
+        }
+    }
+
+    /// <summary>Тип растительности гекса без названия места (для Воющей пущи — «темный лес»).</summary>
+    public static string VegetationKindAt(int q, int r)
+    {
+        switch (ZoneForHex(q, r))
+        {
+            case NaturePlacement.Zone.Grove: return "роща";
+            case NaturePlacement.Zone.Thicket: return "чаща";
+            case NaturePlacement.Zone.DarkForest: return "темный лес";
+            case NaturePlacement.Zone.Clearing: return "поляна";
+            default: return "лес";
+        }
     }
 
     public const int SuperScale = 3;
 
+    /// <summary>Центр семёрки маленьких гексов для большого (q,r). Один источник для карты, местности и патруля.</summary>
+    public static Vector2Int CenterSmall(int q, int r)
+    {
+        return new Vector2Int(2 * q - r, q + 3 * r);
+    }
+
+    /// <summary>Большой гекс, в семёрку которого входит маленький (q,r). Обратное к CenterSmall (решётка 1/7, как в CreateSmallFieldAndGroup).</summary>
     public static Vector2Int SuperOf(int q, int r)
     {
-        int q0 = q / SuperScale;
-        int r0 = r / SuperScale;
-        int bestQ = q0, bestR = r0;
-        int bestD = HexDist(q, r, q0 * SuperScale, r0 * SuperScale);
-        for (int dq = -1; dq <= 1; dq++)
-            for (int dr = -1; dr <= 1; dr++)
-            {
-                if (dq == 0 && dr == 0) continue;
-                int Q = q0 + dq;
-                int R = r0 + dr;
-                int d = HexDist(q, r, Q * SuperScale, R * SuperScale);
-                if (d < bestD)
-                {
-                    bestD = d;
-                    bestQ = Q;
-                    bestR = R;
-                }
-            }
-        return new Vector2Int(bestQ, bestR);
+        float fQ = (3f * q + r) / 7f;
+        float fR = (-q + 2f * r) / 7f;
+        return new Vector2Int(Mathf.RoundToInt(fQ), Mathf.RoundToInt(fR));
     }
 
     public static NaturePlacement.Zone ZoneForTerrain(int q, int r)
@@ -1288,11 +1623,21 @@ public static class RegionLayout
 
     public static bool IsHowlingArea(int q, int r)
     {
-        return HexDist(q, r, Howling.x * SuperScale, Howling.y * SuperScale) <= 1;
+        var c = CenterSmall(Howling.x, Howling.y);
+        return HexDist(q, r, c.x, c.y) <= 1;
     }
 
     /// <summary>Зона растительности всего гекса. Один гекс = одна территория.</summary>
     public static NaturePlacement.Zone ZoneForHex(int q, int r)
+    {
+        if (_roadGroves.Contains(new Vector2Int(q, r))) return NaturePlacement.Zone.Grove;
+        return BaseZoneForHex(q, r);
+    }
+
+    static bool IsSite(Vector2Int p)
+        => p == Village || p == Temple || p == Cemetery || p == Swamp || p == Howling;
+
+    static NaturePlacement.Zone BaseZoneForHex(int q, int r)
     {
         var p = new Vector2Int(q, r);
         if (p == Village || HexDist(q, r, Village.x, Village.y) <= 1)
@@ -1300,8 +1645,13 @@ public static class RegionLayout
         if (p == Temple || HexDist(q, r, Temple.x, Temple.y) <= 1)
             return NaturePlacement.Zone.Grove;
         if (p == Cemetery) return NaturePlacement.Zone.Clearing;
-        if (p == Swamp || p == Howling) return NaturePlacement.Zone.Thicket;
-        if (HexDist(q, r, Howling.x, Howling.y) == 1) return NaturePlacement.Zone.Thicket;
+        // Воющая пуща — «темный лес» (между чащей и лесом, группы деревьев с коридорами). Было: чаща.
+        if (p == Howling) return NaturePlacement.Zone.DarkForest;
+        // Болото — место со своей растительностью, как было.
+        if (p == Swamp) return NaturePlacement.Zone.Thicket;
+        // Чаща — только по краям карты региона. Места (выше) и дорожные гексы не трогаем.
+        // Было: чаща = соседи Воющей пущи (кольцо 1).
+        if (IsEdgeHex(q, r) && !Road.Contains(p)) return NaturePlacement.Zone.Thicket;
         return NaturePlacement.Zone.Forest;
     }
 

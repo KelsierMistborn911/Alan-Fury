@@ -3,7 +3,7 @@ using UnityEngine;
 [CreateAssetMenu(fileName = "NewWeapon", menuName = "Combat/Weapon Data")]
 public class WeaponData : ScriptableObject
 {
-    public enum WeaponType { Sword, Shield, Spear, Axe, Dagger, Bow, Staff, Crossbow }
+    public enum WeaponType { Sword, Shield, Spear, Axe, Dagger, Bow, Staff, Crossbow, Torch }
 
     [Header("Основное")]
     public WeaponType type;

@@ -12,7 +12,7 @@ public class WolfDuty : MonoBehaviour
     public WerewolfHuntPatrol patrol;
     public NpcPerception perception;
 
-    [Tooltip("Картинка вместо модели, пока волк вне зоны. Повесь на префаб и укажи сюда.")]
+    [Tooltip("Плоский маркер только в Scene view. SpriteRenderer в игре выключен.")]
     public GameObject farSprite;
 
     Renderer[] _body;
@@ -63,10 +63,36 @@ public class WolfDuty : MonoBehaviour
 
     void ApplyLook(bool inZone)
     {
-        if (farSprite != null) farSprite.SetActive(!inZone);
+        if (farSprite != null) farSprite.SetActive(false);
         if (_body == null) CacheBody();
         for (int i = 0; i < _body.Length; i++)
             if (_body[i] != null) _body[i].enabled = inZone;
+    }
+
+    void OnDrawGizmos()
+    {
+        if (Camera.current == null || Camera.current.cameraType != CameraType.SceneView) return;
+        if (farSprite == null) return;
+
+        var marker = farSprite.transform;
+        var sr = farSprite.GetComponent<SpriteRenderer>();
+        var bounds = sr != null && sr.sprite != null
+            ? sr.sprite.bounds : new Bounds(Vector3.zero, Vector3.one);
+        var size = bounds.size;
+        size.z = 0.01f;
+        var oldMatrix = Gizmos.matrix;
+        var oldColor = Gizmos.color;
+        try
+        {
+            Gizmos.matrix = Matrix4x4.TRS(marker.position, marker.rotation, marker.lossyScale);
+            Gizmos.color = sr != null ? sr.color : Color.white;
+            Gizmos.DrawCube(bounds.center, size);
+        }
+        finally
+        {
+            Gizmos.matrix = oldMatrix;
+            Gizmos.color = oldColor;
+        }
     }
 
     void OnEnable()
@@ -180,8 +206,14 @@ public class WolfDuty : MonoBehaviour
         transform.position = pos;
     }
 
+    WerewolfStats _stats;
+
     void Update()
     {
+        // Мёртвый волк не патрулирует и не выбирает цели.
+        if (_stats == null) _stats = GetComponent<WerewolfStats>();
+        if (_stats != null && !_stats.IsAlive) return;
+
         if (!live)
         {
             DrawFarCircle();

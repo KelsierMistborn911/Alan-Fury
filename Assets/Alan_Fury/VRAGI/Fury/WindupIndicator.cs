@@ -46,6 +46,12 @@ public class WindupIndicator : MonoBehaviour
         _quad.SetActive(false);
     }
 
+    void OnDisable()
+    {
+        // Выключили (смерть волка) — знак замаха прячем и не оставляем гореть.
+        if (_quad != null) _quad.SetActive(false);
+    }
+
     void LateUpdate()
     {
         if (combat == null || _quad == null) return;

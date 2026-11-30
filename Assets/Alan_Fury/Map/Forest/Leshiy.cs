@@ -6,7 +6,7 @@ using UnityEditor;
 
 /// <summary>
 /// Леший. Создаёт файл настроек леса (Forest) и держит настройки области.
-/// Чаща, лес, роща, граница леса — плотности и слоты.
+/// Чаща, темный лес, лес, роща, граница леса — плотности и слоты.
 /// </summary>
 public class Leshiy : MonoBehaviour
 {
@@ -44,15 +44,22 @@ public class Leshiy : MonoBehaviour
     public Vector2 grassClusterOffset = new Vector2(41.2f, 8.7f);
 
     [Header("Чаща")]
-    [Range(0f, 1f)] public float thicketTrees = 0.85f;
+    [Range(0f, 1f)] public float thicketTrees = 0.55f;
     [Range(0f, 1f)] public float thicketSmall = 0.35f;
     [Range(0f, 1f)] public float thicketBushes = 0.5f;
     [Range(0f, 1f)] public float thicketPlants = 0.15f;
     [Range(0f, 1f)] public float thicketGrass = 0.12f;
 
+    [Header("Темный лес (Воющая пуща) — середина между чащей и лесом")]
+    [Range(0f, 1f)] public float darkTrees = 0.45f;
+    [Range(0f, 1f)] public float darkSmall = 0.24f;
+    [Range(0f, 1f)] public float darkBushes = 0.4f;
+    [Range(0f, 1f)] public float darkPlants = 0.2f;
+    [Range(0f, 1f)] public float darkGrass = 0.34f;
+
     [Header("Лес")]
-    [Range(0f, 1f)] public float forestTrees = 0.55f;
-    [Range(0f, 1f)] public float forestSmall = 0.2f;
+    [Range(0f, 1f)] public float forestTrees = 0.35f;
+    [Range(0f, 1f)] public float forestSmall = 0.12f;
     [Range(0f, 1f)] public float forestBushes = 0.3f;
     [Range(0f, 1f)] public float forestPlants = 0.25f;
     [Range(0f, 1f)] public float forestGrass = 0.55f;
@@ -292,6 +299,7 @@ public class Leshiy : MonoBehaviour
             return;
         }
         forest.thicket = Make("Чаща", thicketTrees, thicketSmall, thicketBushes, thicketPlants, thicketGrass);
+        forest.darkForest = Make("Темный лес", darkTrees, darkSmall, darkBushes, darkPlants, darkGrass);
         forest.forest = Make("Лес", forestTrees, forestSmall, forestBushes, forestPlants, forestGrass);
         forest.grove = Make("Роща", groveTrees, groveSmall, groveBushes, grovePlants, groveGrass);
         forest.border = Make("Граница леса", borderTrees, borderSmall, borderBushes, borderPlants, borderGrass);

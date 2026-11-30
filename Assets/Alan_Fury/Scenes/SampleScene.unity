@@ -1892,7 +1892,7 @@ MonoBehaviour:
   alphaTransform: {fileID: 0}
   spawnArcHalfAngle: 40
   maxAttackers: 3
-  slotCheckInterval: 1
+  slotCheckInterval: 6
   attackMinHealth: 0.4
   attackMaxFear: 0.5
   slotStealMargin: 2
@@ -2084,6 +2084,92 @@ CharacterController:
   m_SkinWidth: 0.08
   m_MinMoveDistance: 0.001
   m_Center: {x: 0, y: 0, z: 0}
+--- !u!1 &8800000000001001
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 8800000000001002}
+  - component: {fileID: 8800000000001003}
+  - component: {fileID: 8800000000001004}
+  m_Layer: 0
+  m_Name: FaunaHerd
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &8800000000001002
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8800000000001001}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &8800000000001003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8800000000001001}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1ce0f44996e129b499aa3d953e05328a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  pathfinder: {fileID: 0}
+  mapGrid: {fileID: 0}
+  trails: {fileID: 8800000000001004}
+  deerPrefab: {fileID: 0}
+  herdSize: 4
+  spawnRadius: 6
+  spawnOnStart: 1
+  pathfinderWaitTimeout: 120
+  huntSound: {fileID: 0}
+  huntVolume: 0.7
+  huntCooldown: 8
+  logLifecycle: 1
+  useDebugCapsules: 1
+  capsuleHeight: 2.2
+  capsuleRadius: 0.55
+  capsuleColor: {r: 1, g: 0.15, b: 0.85, a: 1}
+--- !u!114 &8800000000001004
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 8800000000001001}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8bd84b8026467fa45b5a624b6e5275d0, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  mapGrid: {fileID: 0}
+  pathfinder: {fileID: 0}
+  heightSource: {fileID: 0}
+  mapLayout: {fileID: 0}
+  naturePlacement: {fileID: 0}
+  locationStream: {fileID: 0}
+  targetGrazePoints: 4
+  minGrazeSeparation: 35
+  trailWidthCells: 1
+  waypointsPerSegment: 3
+  drawGizmos: 1
+  grazeGizmoColor: {r: 0.55, g: 0.85, b: 0.25, a: 0.9}
+  trailGizmoColor: {r: 0.55, g: 0.4, b: 0.2, a: 0.85}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
@@ -2101,3 +2187,4 @@ SceneRoots:
   - {fileID: 587254899}
   - {fileID: 655820029}
   - {fileID: 1531545561}
+  - {fileID: 8800000000001002}

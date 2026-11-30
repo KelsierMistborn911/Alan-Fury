@@ -31,6 +31,23 @@ public class WerewolfPackManager : MonoBehaviour
 
     public enum Occupation { Free, Patrol, Hunter, Retinue }
 
+    public enum PresenceMode { Live, Abstract, Virtual }
+
+    /// <summary>Волк как данные: может жить без GameObject и идти по точкам патруля.</summary>
+    [System.Serializable]
+    public class VirtualWolf
+    {
+        public int id;
+        public Occupation occupation;
+        public int hexIndex;
+        public int pointIndex;
+        public Vector3 virtualPosition;
+        public int status;
+        public bool isMaterialized;
+        public Transform transform;
+        public PresenceMode mode;
+    }
+
     /// <summary>Точка логова. Пусто — ищем WolfDenPoint.</summary>
     public WolfDenPoint den;
 
@@ -45,6 +62,10 @@ public class WerewolfPackManager : MonoBehaviour
     public float presenceRadius = 100f;
     [Tooltip("Как часто граница зоны пересчитывается (сек). Между проверками круг не двигается.")]
     public float presenceInterval = 6f;
+    [Tooltip("Как часто патрульные виртуальные волки сдвигаются по точкам маршрута (сек).")]
+    public float virtualAdvanceInterval = 2f;
+    [Tooltip("Шанс после полного круга патруля перейти на соседний внешний гекс.")]
+    [Range(0f, 1f)] public float virtualHexHopChance = 0.5f;
 
     /// <summary>Что менеджер требует от мозга волка. Реализует WerewolfAttackBrain.</summary>
     public interface IPackAgent
@@ -58,6 +79,8 @@ public class WerewolfPackManager : MonoBehaviour
         void SetRole(PackRole role, bool avoidFront);
         /// <summary>Можно сменить слот: не в хватке и не в середине удара.</summary>
         bool CanRotateRole { get; }
+        /// <summary>Держит токен фронта и идёт серия ударов — токен не отбирать посреди серии.</summary>
+        bool IsMidSeries { get; }
         /// <summary>Разрешение бить в этот момент (токен фронта). Орбита токен не берёт.</summary>
         void SetAttackToken(bool hasToken);
         /// <summary>Сбить или поднять кураж извне (рана своего рядом).</summary>
@@ -78,7 +101,7 @@ public class WerewolfPackManager : MonoBehaviour
     [Tooltip("Префаб волка (на нём WerewolfAttackBrain + WerewolfSurroundBrain + WerewolfCombat + локомоция/восприятие).")]
     public GameObject wolfPrefab;
     [Tooltip("Сколько волков рождает один SpawnPack().")]
-    public int spawnCount = 5;
+    public int spawnCount = 12;
     [Tooltip("Радиус кольца спавна вокруг точки спавна (м).")]
     public float spawnRadius = 12f;
     [Tooltip("Точка, вокруг которой спавнятся волки. Пусто — вокруг самого менеджера.")]
@@ -112,7 +135,7 @@ public class WerewolfPackManager : MonoBehaviour
     [Tooltip("Сколько волков одновременно в роли Attack. Остальные — Surround.")]
     public int maxAttackers = 3;
     [Tooltip("Как часто проверять требования слотов (сек). Слот меняется только если держатель перестал подходить или освободился — периодической пересортировки нет.")]
-    public float slotCheckInterval = 1f;
+    public float slotCheckInterval = 6f;
 
     [Header("Требования к слоту атаки")]
     [Tooltip("Ниже этого здоровья (0..1) волк отдаёт слот атаки: раненый уходит в окружение, слот забирает целый.")]
@@ -143,6 +166,8 @@ public class WerewolfPackManager : MonoBehaviour
     [Header("Токен фронт-атаки")]
     [Tooltip("Как долго один фронтовик держит право удара, прежде чем токен уйдёт другому (сек).")]
     public float frontTokenHold = 1.25f;
+    [Tooltip("Если держатель токена посреди серии ударов — токен не отбирается ещё до стольких секунд сверх frontTokenHold.")]
+    public float frontTokenMaxExtend = 2.5f;
 
     [Header("Прыжки стаи")]
     [Tooltip("Минимальный интервал между атакующими прыжками всей стаи (сек).")]
@@ -256,6 +281,7 @@ public class WerewolfPackManager : MonoBehaviour
 
     // ---- состояние ----
     private readonly List<IPackAgent> _wolves = new List<IPackAgent>();
+    public IReadOnlyList<IPackAgent> Wolves => _wolves;
     private float _slotTimer;
 
     // Слоты атаки: держатель + время, до которого слот залочен от перехвата.
@@ -290,6 +316,12 @@ public class WerewolfPackManager : MonoBehaviour
     private float _nextRollCall;
     private readonly System.Collections.Generic.Dictionary<Transform, Occupation> _job = new System.Collections.Generic.Dictionary<Transform, Occupation>();
     private readonly System.Collections.Generic.Dictionary<Transform, int> _patrolHex = new System.Collections.Generic.Dictionary<Transform, int>();
+    private readonly List<VirtualWolf> _virtualWolves = new List<VirtualWolf>();
+    private int _nextVirtualId;
+    private float _nextVirtualAdvance;
+    private readonly List<Transform> _restingPool = new List<Transform>();
+    private int _restingFallback;
+    private bool _skipVirtualRegister;
 
     public PackPhase Phase => _phase;
 
@@ -320,6 +352,10 @@ public class WerewolfPackManager : MonoBehaviour
     {
         // WolfDenPoint ставит себя в своём Start; ждём кадр, чтобы логово уже стояло.
         StartCoroutine(SpawnAlphaWhenReady());
+
+        // Окно статуса стай (F12). Только на менеджере, не на волках.
+        if (GetComponent<PackStatusWindow>() == null)
+            gameObject.AddComponent<PackStatusWindow>();
     }
 
     System.Collections.IEnumerator SpawnAlphaWhenReady()
@@ -352,13 +388,9 @@ public class WerewolfPackManager : MonoBehaviour
 
     Vector3 PlaceDenInHowling(LocationStream stream)
     {
-        int q = RegionLayout.Howling.x;
-        int r = RegionLayout.Howling.y;
-        if (q == 0 && r == 0)
-        {
-            q = RegionHexMap.HowlingQ;
-            r = RegionHexMap.HowlingR;
-        }
+        // центр пущи = центр семёрки (HowlingCenterSmall)
+        int q, r;
+        HowlingCenterSmall(out q, out r);
         Vector3 center = stream != null
             ? stream.HexToWorld(q, r)
             : DenPoint();
@@ -402,6 +434,7 @@ public class WerewolfPackManager : MonoBehaviour
         SyncRanks();
         if (go.GetComponent<WolfDuty>() == null)
             go.AddComponent<WolfDuty>();
+        EnsureVirtual(go.transform);
         Debug.Log($"WerewolfPackManager: альфа появился в логове {pos}");
     }
 
@@ -428,6 +461,8 @@ public class WerewolfPackManager : MonoBehaviour
         if (wolf != null && !_wolves.Contains(wolf)) _wolves.Add(wolf);
         if (wolf != null && wolf.Transform != null && wolf.Transform.GetComponent<WolfDuty>() == null)
             wolf.Transform.gameObject.AddComponent<WolfDuty>();
+        if (wolf != null && !_skipVirtualRegister && !IsRestingBody(wolf.Transform))
+            EnsureVirtual(wolf.Transform);
     }
 
     public int WolfOrder(Transform t)
@@ -450,6 +485,7 @@ public class WerewolfPackManager : MonoBehaviour
         if (_frontTokenHolder == wolf) _frontTokenHolder = null;
         int slot = _attackSlots.IndexOf(wolf);
         if (slot >= 0) _attackSlots[slot] = null;
+        if (wolf != null) ForgetVirtual(wolf.Transform);
     }
 
     // ===================== Спавн (кнопка теста) =====================
@@ -517,6 +553,7 @@ public class WerewolfPackManager : MonoBehaviour
             // Волк сам зарегистрируется в Awake. Контроллер включится в зоне игрока.
         }
 
+        SyncVirtualWolves();
         _phase = PackPhase.Patrol;
         UpdateSlots();
         Log($"Стая поднята: {_wolves.Count} волков, патруль. Слоты только после lock.");
@@ -594,6 +631,7 @@ public class WerewolfPackManager : MonoBehaviour
         TickOccupation();
         TickPresence();
         TickAbstract();
+        TickVirtualAdvance();
         // После сетевого спавна игрока — подхватить из реестра (Awake часто раньше Host).
         if (player == null)
             player = PlayerRegistry.ResolvePrimary();
@@ -1029,7 +1067,13 @@ public class WerewolfPackManager : MonoBehaviour
     {
         PruneDead();
 
-        if (_frontTokenHolder == null || Time.time >= _frontTokenUntil || !_frontTokenHolder.IsAlive)
+        // Не отбираем токен посреди серии (но не дольше frontTokenMaxExtend сверх обычного срока).
+        bool holdMidSeries = _frontTokenHolder != null && _frontTokenHolder.IsAlive
+            && _frontTokenHolder.IsMidSeries
+            && Time.time < _frontTokenUntil + frontTokenMaxExtend;
+
+        if (!holdMidSeries &&
+            (_frontTokenHolder == null || Time.time >= _frontTokenUntil || !_frontTokenHolder.IsAlive))
         {
             IPackAgent next = PickNextFrontHolder();
             // Снять токен с прошлого, выдать новому.
@@ -1122,6 +1166,65 @@ public class WerewolfPackManager : MonoBehaviour
     private float _alphaSeenAcc;
     private int _nextSquadId = 1;
     private WerewolfHowl _herald;
+
+    // Contact: один вой на обнаружение; LinkRequest: один релей в радиусе squadMergeMeters.
+    private bool _contactHowlClaimed;
+    private WerewolfHowl _relayClaimHowl;
+    private Vector3 _relayClaimPos;
+    private float _relayClaimUntil;
+
+
+    /// <summary>Есть ли живой волк, который не альфа.</summary>
+    public bool HasLivingNonAlphaWolves()
+    {
+        for (int i = 0; i < _wolves.Count; i++)
+        {
+            var w = _wolves[i];
+            if (w == null || !w.IsAlive || w.Transform == null) continue;
+            if (!IsAlphaTransform(w.Transform)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Contact воет только первый залокчивший. Остальные — без Contact.</summary>
+    public bool TryClaimContactHowl(WerewolfHowl h)
+    {
+        if (h == null) return false;
+        if (_contactHowlClaimed) return false;
+        _contactHowlClaimed = true;
+        return true;
+    }
+
+    void TickContactHowlClaim()
+    {
+        if (!_contactHowlClaimed) return;
+        if (_phase != PackPhase.Patrol) return;
+        for (int i = 0; i < _howlers.Count; i++)
+        {
+            var howl = _howlers[i];
+            if (howl == null) continue;
+            var p = howl.GetComponent<NpcPerception>();
+            if (p != null && p.IsLocked) return;
+        }
+        _contactHowlClaimed = false;
+    }
+
+    /// <summary>LinkRequest: один релей среди волков в радиусе squadMergeMeters.</summary>
+    public bool TryClaimLinkRelay(WerewolfHowl h)
+    {
+        if (h == null) return false;
+        if (_relayClaimHowl != null && _relayClaimHowl && Time.time < _relayClaimUntil)
+        {
+            Vector3 d = h.transform.position - _relayClaimPos;
+            d.y = 0f;
+            if (d.sqrMagnitude <= squadMergeMeters * squadMergeMeters)
+                return _relayClaimHowl == h;
+        }
+        _relayClaimHowl = h;
+        _relayClaimPos = h.transform.position;
+        _relayClaimUntil = Time.time + 2f;
+        return true;
+    }
 
     public void RegisterHowler(WerewolfHowl h)
     {
@@ -1418,11 +1521,16 @@ public class WerewolfPackManager : MonoBehaviour
         style.fontSize = 11;
         style.alignment = TextAnchor.MiddleCenter;
         int n = OuterHexCount;
+        int cq, cr;
+        HowlingCenterSmall(out cq, out cr);
+        float hs = CurrentHexSize();
         for (int i = 0; i < n; i++)
         {
-            var p = PatrolPoint(i, 0);
+            // подпись на центре внешнего гекса: видно, совпадает ли с гексом местности
+            var p = OuterHexCenter(i);
             p.y += 2.5f;
-            UnityEditor.Handles.Label(p, "П" + (i + 1), style);
+            int oq = cq + _dq[i], orr = cr + _dr[i];
+            UnityEditor.Handles.Label(p, "П" + (i + 1) + "\n(" + oq + "," + orr + ") size " + hs.ToString("0"), style);
         }
     }
 
@@ -1458,29 +1566,12 @@ public class WerewolfPackManager : MonoBehaviour
         _nextPresence = Time.time + presenceInterval;
         _zoneCenter = player.position;
         _zoneSet = true;
+        SyncVirtualWolves();
         var stream = FindObjectOfType<LocationStream>();
-
-        ConsiderPresence(alphaTransform, stream);
-        for (int i = 0; i < _wolves.Count; i++)
-        {
-            var w = _wolves[i];
-            if (w == null || w.Transform == null) continue;
-            if (w.Transform == alphaTransform) continue;
-            ConsiderPresence(w.Transform, stream);
-        }
-    }
-
-    void ConsiderPresence(Transform t, LocationStream stream)
-    {
-        if (t == null) return;
-        var duty = t.GetComponent<WolfDuty>();
-        if (duty == null) duty = t.gameObject.AddComponent<WolfDuty>();
-        bool inside = false;
-        if (stream != null)
-            inside = stream.IsTerrainPrinted(t.position, _zoneCenter) && stream.HasBuiltChunk(t.position);
-        else
-            inside = (t.position - _zoneCenter).sqrMagnitude <= presenceRadius * presenceRadius;
-        if (duty.live != inside) duty.SetLive(inside);
+        CollapseDistantResting(stream);
+        ExpandRestingNearDen(stream);
+        for (int i = 0; i < _virtualWolves.Count; i++)
+            ApplyPresenceMode(_virtualWolves[i], stream);
     }
 
     void TickAbstract()
@@ -1499,17 +1590,22 @@ public class WerewolfPackManager : MonoBehaviour
 
     void AdvanceOne(Transform t)
     {
-        if (t == null) return;
+        if (t == null || IsRestingBody(t) || IsDataOnly(t)) return;
+        var record = FindVirtual(t);
+        if (record != null && record.mode == PresenceMode.Virtual) return;
         var duty = t.GetComponent<WolfDuty>();
         if (duty == null || duty.live) return;
         duty.AdvanceAbstract();
+        if (record != null)
+            record.virtualPosition = t.position;
     }
 
     void AssignOccupations()
     {
         var alive = new System.Collections.Generic.List<IPackAgent>();
         for (int i = 0; i < _wolves.Count; i++)
-            if (_wolves[i] != null && _wolves[i].IsAlive && _wolves[i].Transform != null)
+            if (_wolves[i] != null && _wolves[i].IsAlive && _wolves[i].Transform != null
+                && !IsRestingBody(_wolves[i].Transform))
                 alive.Add(_wolves[i]);
 
         // снять роль только с мёртвых и пропавших
@@ -1541,9 +1637,10 @@ public class WerewolfPackManager : MonoBehaviour
         for (int i = 0; i < alive.Count && retinueHave < retinueNeed; i++)
         {
             var t = alive[i].Transform;
-            if (IsAlphaTransform(t)) continue;
+            if (IsAlphaTransform(t) || IsDataOnly(t)) continue;
             if (_job.ContainsKey(t)) continue;
             _job[t] = Occupation.Retinue;
+            BindOccupation(t, Occupation.Retinue, 0);
             retinueHave++;
         }
 
@@ -1551,10 +1648,11 @@ public class WerewolfPackManager : MonoBehaviour
         for (int i = 0; i < alive.Count && patrolHave < patrolSlots; i++)
         {
             var t = alive[i].Transform;
-            if (IsAlphaTransform(t) || _job.ContainsKey(t)) continue;
+            if (IsAlphaTransform(t) || IsDataOnly(t) || _job.ContainsKey(t)) continue;
             if (!PlaceOnPatrol(t, patrolHave)) continue;
             _job[t] = Occupation.Patrol;
             _patrolHex[t] = patrolHave;
+            BindOccupation(t, Occupation.Patrol, patrolHave);
             patrolHave++;
         }
 
@@ -1562,8 +1660,9 @@ public class WerewolfPackManager : MonoBehaviour
         for (int i = 0; i < alive.Count; i++)
         {
             var t = alive[i].Transform;
-            if (_job.ContainsKey(t)) continue;
+            if (IsDataOnly(t) || _job.ContainsKey(t)) continue;
             _job[t] = Occupation.Hunter;
+            BindOccupation(t, Occupation.Hunter, 0);
         }
     }
 
@@ -1577,7 +1676,12 @@ public class WerewolfPackManager : MonoBehaviour
     {
         if (den != null) return den.Position;
         var stream = FindObjectOfType<LocationStream>();
-        if (stream != null) return stream.HexToWorld(RegionHexMap.HowlingQ, RegionHexMap.HowlingR);
+        if (stream != null)
+        {
+            int q, r;
+            HowlingCenterSmall(out q, out r);
+            return stream.HexToWorld(q, r);
+        }
         return transform.position;
     }
 
@@ -1590,7 +1694,7 @@ public class WerewolfPackManager : MonoBehaviour
             _warnedNoStream = true;
             Debug.LogWarning("WerewolfPackManager: LocationStream не найден, гекс пущи посчитан формулой.");
         }
-        float hexSize = 200f;
+        float hexSize = CurrentHexSize();
         return new Vector3(hexSize * (Mathf.Sqrt(3f) * q + Mathf.Sqrt(3f) * 0.5f * r), 0f, hexSize * 1.5f * r);
     }
 
@@ -1607,19 +1711,25 @@ public class WerewolfPackManager : MonoBehaviour
     {
         hexIndex = Mathf.Abs(hexIndex) % OuterHexCount;
         pointIndex = Mathf.Abs(pointIndex) % PointsPerHex;
-        var c = OuterHexCenter(hexIndex);
+        // внешний гекс = сосед центра семёрки пущи, мир через HexToWorld
+        int cq, cr;
+        HowlingCenterSmall(out cq, out cr);
+        int h = Mathf.Abs(hexIndex) % 6;
+        int oq = cq + _dq[h];
+        int or = cr + _dr[h];
+        var c = HexCenter(oq, or);
         float size = CurrentHexSize();
         float edgeR = size * 0.72f;
 
+        // точка 0 = центр внешнего гекса, 1..5 по краю в стороны реальных соседей
+        if (pointIndex == 0)
+            return c;
         if (pointIndex < 6)
-        {
-            float ang = pointIndex * (Mathf.PI * 2f / 6f);
-            return c + new Vector3(Mathf.Cos(ang) * edgeR, 0f, Mathf.Sin(ang) * edgeR);
-        }
+            return EdgePoint(c, oq, or, pointIndex, edgeR);
 
-        // возврат к старту не строго через середину: два смещённых шага
-        var start = c + new Vector3(edgeR, 0f, 0f); // точка 0
-        var last = c + new Vector3(Mathf.Cos(5f * Mathf.PI / 3f) * edgeR, 0f, Mathf.Sin(5f * Mathf.PI / 3f) * edgeR);
+        // возврат к старту не строго через середину: два смещённых шага между реальными точками 5 и 0
+        var start = c; // точка 0 = центр гекса
+        var last = EdgePoint(c, oq, or, 5, edgeR);  // точка 5
         Vector3 midDir = (start - last).normalized;
         Vector3 side = new Vector3(-midDir.z, 0f, midDir.x);
         float off = size * 0.28f;
@@ -1628,6 +1738,14 @@ public class WerewolfPackManager : MonoBehaviour
         return Vector3.Lerp(last, start, 0.7f) - side * (off * 0.6f);
     }
 
+    /// <summary>Точка у края гекса (oq,or) в направлении реального соседа dirIndex (_dq/_dr), на расстоянии dist.</summary>
+    Vector3 EdgePoint(Vector3 center, int oq, int or, int dirIndex, float dist)
+    {
+        var dir = HexCenter(oq + _dq[dirIndex], or + _dr[dirIndex]) - center;
+        dir.y = 0f;
+        if (dir.sqrMagnitude < 1e-6f) return center;
+        return center + dir.normalized * dist;
+    }
     public int NextPatrolPoint(int pointIndex) => (Mathf.Abs(pointIndex) + 1) % PointsPerHex;
 
     Vector3 OuterHexCenter(int hexIndex)
@@ -1647,15 +1765,28 @@ public class WerewolfPackManager : MonoBehaviour
             hq = RegionHexMap.HowlingQ;
             hr = RegionHexMap.HowlingR;
         }
-        // центр семёрки по решётке 1/7 (как в RegionHexMap.CreateHex)
-        q = 2 * hq - hr;
-        r = hq + 3 * hr;
+        // центр семёрки: единый источник RegionLayout.CenterSmall (для (2,-1) это (5,-1))
+        var c = RegionLayout.CenterSmall(hq, hr);
+        q = c.x;
+        r = c.y;
     }
+
+    bool _warnedNoHexSize;
 
     float CurrentHexSize()
     {
+        // тот же источник, что у местности: LocationStream.hexSize,
+        // в редакторе/без стрима: HexSpawnRequest.HexWorldSize, затем RegionHexMap.hexWorldSize
         var stream = FindObjectOfType<LocationStream>();
         if (stream != null && stream.hexSize > 10f) return stream.hexSize;
+        if (HexSpawnRequest.HexWorldSize > 10f) return HexSpawnRequest.HexWorldSize;
+        var map = FindObjectOfType<RegionHexMap>();
+        if (map != null && map.hexWorldSize > 10f) return map.hexWorldSize;
+        if (!_warnedNoHexSize)
+        {
+            _warnedNoHexSize = true;
+            Debug.LogWarning("WerewolfPackManager: размер гекса не найден (нет LocationStream/RegionHexMap), беру 100.");
+        }
         return 100f;
     }
 
@@ -1673,6 +1804,12 @@ public class WerewolfPackManager : MonoBehaviour
         _intel[hexIndex].status = status;
         _intel[hexIndex].pos = pos;
         _intel[hexIndex].time = Time.time;
+        for (int i = 0; i < _virtualWolves.Count; i++)
+        {
+            var record = _virtualWolves[i];
+            if (record != null && record.occupation == Occupation.Patrol && record.hexIndex == hexIndex)
+                record.status = status;
+        }
     }
 
     public HexIntel GetIntel(int hexIndex)
@@ -1693,31 +1830,387 @@ public class WerewolfPackManager : MonoBehaviour
         int hex = slot % OuterHexCount;
         var p = PatrolPoint(hex, 0);
         var stream = FindObjectOfType<LocationStream>();
-        if (stream != null)
-        {
-            if (!stream.HasBuiltChunk(p))
-                return false;
+        bool chunkReady = stream == null || stream.HasBuiltChunk(p);
+        if (stream != null && chunkReady)
             p.y = stream.HeightAtWorld(p.x, p.z) + 1.2f;
-        }
-        else
+        else if (stream == null)
         {
             Debug.LogWarning("WerewolfPackManager: нет LocationStream, патрульная точка без высоты земли.");
             p.y = t.position.y;
         }
-        var cc = t.GetComponent<CharacterController>();
-        if (cc != null) cc.enabled = false;
-        t.position = p;
+
+        var record = EnsureVirtual(t);
+        record.occupation = Occupation.Patrol;
+        record.hexIndex = hex;
+        record.pointIndex = 0;
+        record.virtualPosition = p;
+        record.transform = t;
+
+        if (chunkReady)
+        {
+            var cc = t.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            if (t.gameObject.activeInHierarchy)
+                t.position = p;
+            record.isMaterialized = t.gameObject.activeInHierarchy;
+            record.virtualPosition = p;
+        }
+
         var duty = t.GetComponent<WolfDuty>();
         if (duty != null) duty.BeginPatrol(hex);
         return true;
+    }
+
+    void SyncVirtualWolves()
+    {
+        if (alphaTransform != null)
+            EnsureVirtual(alphaTransform);
+        for (int i = 0; i < _wolves.Count; i++)
+        {
+            var w = _wolves[i];
+            if (w == null || w.Transform == null || IsRestingBody(w.Transform)) continue;
+            EnsureVirtual(w.Transform);
+        }
+    }
+
+    VirtualWolf EnsureVirtual(Transform t)
+    {
+        if (t == null) return null;
+        var existing = FindVirtual(t);
+        if (existing != null) return existing;
+        var record = new VirtualWolf
+        {
+            id = ++_nextVirtualId,
+            occupation = Occupation.Free,
+            hexIndex = 0,
+            pointIndex = 0,
+            virtualPosition = t.position,
+            status = 0,
+            isMaterialized = t.gameObject.activeInHierarchy,
+            transform = t,
+            mode = PresenceMode.Live
+        };
+        if (_job.TryGetValue(t, out var job))
+            record.occupation = job;
+        if (_patrolHex.TryGetValue(t, out var hex))
+            record.hexIndex = hex;
+        _virtualWolves.Add(record);
+        return record;
+    }
+
+    VirtualWolf FindVirtual(Transform t)
+    {
+        if (t == null) return null;
+        for (int i = 0; i < _virtualWolves.Count; i++)
+        {
+            var record = _virtualWolves[i];
+            if (record != null && record.transform == t)
+                return record;
+        }
+        return null;
+    }
+
+    void ForgetVirtual(Transform t)
+    {
+        if (t == null) return;
+        for (int i = _virtualWolves.Count - 1; i >= 0; i--)
+        {
+            if (_virtualWolves[i] != null && _virtualWolves[i].transform == t)
+                _virtualWolves.RemoveAt(i);
+        }
+        if (RemoveRestingBody(t))
+            SetRestingCount(GetRestingCount() - 1);
+    }
+
+    void BindOccupation(Transform t, Occupation job, int hex)
+    {
+        var record = EnsureVirtual(t);
+        if (record == null) return;
+        record.occupation = job;
+        if (job == Occupation.Patrol)
+            record.hexIndex = hex % OuterHexCount;
+    }
+
+    int HexRing(Vector3 world, LocationStream stream)
+    {
+        if (stream == null)
+        {
+            float d = Vector3.Distance(world, _zoneCenter);
+            if (d <= presenceRadius) return 0;
+            if (d <= presenceRadius * 2f) return 2;
+            return 3;
+        }
+        Vector2Int hex = stream.WorldToHex(world);
+        int dq = hex.x - stream.CurrentHexQ;
+        int dr = hex.y - stream.CurrentHexR;
+        return (Mathf.Abs(dq) + Mathf.Abs(dr) + Mathf.Abs(dq + dr)) / 2;
+    }
+
+    static PresenceMode ModeForRing(int ring)
+    {
+        if (ring <= 1) return PresenceMode.Live;
+        if (ring == 2) return PresenceMode.Abstract;
+        return PresenceMode.Virtual;
+    }
+
+    void ApplyPresenceMode(VirtualWolf record, LocationStream stream)
+    {
+        if (record == null) return;
+        if (record.isMaterialized && record.transform != null)
+            record.virtualPosition = record.transform.position;
+
+        PresenceMode want = ModeForRing(HexRing(record.virtualPosition, stream));
+        bool hadBody = record.isMaterialized && record.transform != null && record.transform.gameObject.activeSelf;
+        record.mode = want;
+
+        if (want == PresenceMode.Virtual)
+        {
+            DematerializeRecord(record);
+            return;
+        }
+
+        if (!hadBody)
+            MaterializeRecord(record, stream);
+
+        if (record.transform == null) return;
+        record.isMaterialized = true;
+        var duty = record.transform.GetComponent<WolfDuty>();
+        if (duty == null) duty = record.transform.gameObject.AddComponent<WolfDuty>();
+        duty.SetLive(want == PresenceMode.Live);
+    }
+
+    void DematerializeRecord(VirtualWolf record)
+    {
+        if (record.transform != null)
+        {
+            if (record.transform.gameObject.activeSelf)
+                record.virtualPosition = record.transform.position;
+            var duty = record.transform.GetComponent<WolfDuty>();
+            if (duty != null) duty.SetLive(false);
+            if (record.transform.gameObject.activeSelf)
+                record.transform.gameObject.SetActive(false);
+        }
+        record.isMaterialized = false;
+    }
+
+    void MaterializeRecord(VirtualWolf record, LocationStream stream)
+    {
+        Vector3 p = record.virtualPosition;
+        if (stream != null && stream.HasBuiltChunk(p))
+            p.y = stream.HeightAtWorld(p.x, p.z) + 1.2f;
+
+        if (record.transform == null)
+        {
+            if (wolfPrefab == null) return;
+            _skipVirtualRegister = true;
+            var go = Instantiate(wolfPrefab, p, Quaternion.identity);
+            _skipVirtualRegister = false;
+            var cc = go.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            if (go.GetComponent<WolfDuty>() == null)
+                go.AddComponent<WolfDuty>();
+            record.transform = go.transform;
+        }
+        else if (!record.transform.gameObject.activeSelf)
+            record.transform.gameObject.SetActive(true);
+
+        var body = record.transform.GetComponent<CharacterController>();
+        if (body != null) body.enabled = false;
+        record.transform.position = p;
+        record.virtualPosition = p;
+        record.isMaterialized = true;
+        SetOccupation(record.transform, record.occupation, record.hexIndex);
+        if (record.occupation == Occupation.Patrol)
+        {
+            var duty = record.transform.GetComponent<WolfDuty>();
+            if (duty != null) duty.BeginPatrol(record.hexIndex);
+        }
+    }
+
+    public void SetOccupation(Transform t, Occupation job, int hex)
+    {
+        if (t == null) return;
+        _job[t] = job;
+        if (job == Occupation.Patrol)
+            _patrolHex[t] = Mathf.Abs(hex) % OuterHexCount;
+        else
+            _patrolHex.Remove(t);
+        BindOccupation(t, job, hex);
+    }
+
+    int GetRestingCount()
+    {
+        if (den != null) return Mathf.Max(0, den.restingCount);
+        return Mathf.Max(0, _restingFallback);
+    }
+
+    void SetRestingCount(int n)
+    {
+        n = Mathf.Max(0, n);
+        _restingFallback = n;
+        if (den == null) den = FindObjectOfType<WolfDenPoint>();
+        if (den != null) den.restingCount = n;
+    }
+
+    bool IsRestingBody(Transform t)
+    {
+        if (t == null) return false;
+        for (int i = 0; i < _restingPool.Count; i++)
+            if (_restingPool[i] == t) return true;
+        return false;
+    }
+
+    bool IsDataOnly(Transform t)
+    {
+        var record = FindVirtual(t);
+        return record != null && !record.isMaterialized;
+    }
+
+    bool RemoveRestingBody(Transform t)
+    {
+        if (t == null) return false;
+        for (int i = _restingPool.Count - 1; i >= 0; i--)
+        {
+            if (_restingPool[i] != t) continue;
+            _restingPool.RemoveAt(i);
+            return true;
+        }
+        return false;
+    }
+
+    void CollapseDistantResting(LocationStream stream)
+    {
+        for (int i = _virtualWolves.Count - 1; i >= 0; i--)
+        {
+            var record = _virtualWolves[i];
+            if (record == null) continue;
+            if (record.occupation != Occupation.Free && record.occupation != Occupation.Retinue)
+                continue;
+            if (record.transform != null && IsAlphaTransform(record.transform))
+                continue;
+            if (record.isMaterialized && record.transform != null)
+                record.virtualPosition = record.transform.position;
+            if (HexRing(record.virtualPosition, stream) < 3) continue;
+            CollapseIntoDen(record);
+        }
+    }
+
+    void CollapseIntoDen(VirtualWolf record)
+    {
+        if (record.transform != null)
+        {
+            if (record.transform.gameObject.activeSelf)
+                record.transform.gameObject.SetActive(false);
+            if (!IsRestingBody(record.transform))
+                _restingPool.Add(record.transform);
+            _job.Remove(record.transform);
+            _patrolHex.Remove(record.transform);
+        }
+        _virtualWolves.Remove(record);
+        SetRestingCount(GetRestingCount() + 1);
+    }
+
+    void ExpandRestingNearDen(LocationStream stream)
+    {
+        Vector3 denPos = DenPoint();
+        if (HexRing(denPos, stream) >= 3) return;
+        int need = GetRestingCount();
+        for (int n = 0; n < need; n++)
+        {
+            if (!MaterializeOneResting(stream, denPos))
+                break;
+        }
+    }
+
+    bool MaterializeOneResting(LocationStream stream, Vector3 denPos)
+    {
+        Vector3 p = denPos + Random.insideUnitSphere * 8f;
+        p.y = denPos.y;
+        if (stream != null && stream.HasBuiltChunk(p))
+            p.y = stream.HeightAtWorld(p.x, p.z) + 1.2f;
+
+        Transform t = null;
+        if (_restingPool.Count > 0)
+        {
+            t = _restingPool[_restingPool.Count - 1];
+            _restingPool.RemoveAt(_restingPool.Count - 1);
+            if (t == null) return true;
+            t.gameObject.SetActive(true);
+            var cc = t.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            t.position = p;
+        }
+        else if (wolfPrefab != null)
+        {
+            _skipVirtualRegister = true;
+            var go = Instantiate(wolfPrefab, p, Quaternion.identity);
+            _skipVirtualRegister = false;
+            var cc = go.GetComponent<CharacterController>();
+            if (cc != null) cc.enabled = false;
+            if (go.GetComponent<WolfDuty>() == null)
+                go.AddComponent<WolfDuty>();
+            t = go.transform;
+        }
+        else
+            return false;
+
+        var record = EnsureVirtual(t);
+        record.occupation = Occupation.Free;
+        record.hexIndex = 0;
+        record.pointIndex = 0;
+        record.virtualPosition = p;
+        record.transform = t;
+        record.isMaterialized = true;
+        record.mode = ModeForRing(HexRing(p, stream));
+        SetOccupation(t, Occupation.Free, 0);
+        var duty = t.GetComponent<WolfDuty>();
+        if (duty == null) duty = t.gameObject.AddComponent<WolfDuty>();
+        duty.SetLive(record.mode == PresenceMode.Live);
+        SetRestingCount(GetRestingCount() - 1);
+        return true;
+    }
+
+    void TickVirtualAdvance()
+    {
+        if (Time.time < _nextVirtualAdvance) return;
+        _nextVirtualAdvance = Time.time + Mathf.Max(0.2f, virtualAdvanceInterval);
+        AdvanceVirtual();
+    }
+
+    public void AdvanceVirtual()
+    {
+        for (int i = 0; i < _virtualWolves.Count; i++)
+        {
+            var record = _virtualWolves[i];
+            if (record == null || record.occupation != Occupation.Patrol) continue;
+            int prevPoint = record.pointIndex;
+            record.pointIndex = NextPatrolPoint(record.pointIndex);
+            bool finishedLoop = record.pointIndex == 0 && prevPoint != 0;
+            if (finishedLoop && Random.value < virtualHexHopChance)
+            {
+                int dir = Random.value < 0.5f ? -1 : 1;
+                record.hexIndex = NeighborHex(record.hexIndex, dir);
+                record.pointIndex = 0;
+                if (record.transform != null)
+                    _patrolHex[record.transform] = record.hexIndex;
+            }
+            Vector3 p = PatrolPoint(record.hexIndex, record.pointIndex);
+            if (record.isMaterialized && record.transform != null)
+                p.y = record.transform.position.y;
+            else
+                p.y = record.virtualPosition.y;
+            record.virtualPosition = p;
+        }
     }
 
     public Vector3 HunterPoint(Vector3 from)
     {
         // вне кольца патруля: второй ряд гексов, дальше только если есть след
         int i = Random.Range(0, 6);
-        int q = RegionHexMap.HowlingQ + _dq[i] * 2;
-        int r = RegionHexMap.HowlingR + _dr[i] * 2;
+        int cq, cr;
+        HowlingCenterSmall(out cq, out cr);
+        int q = cq + _dq[i] * 2;
+        int r = cr + _dr[i] * 2;
         return HexCenter(q, r);
     }
 
@@ -1729,7 +2222,9 @@ public class WerewolfPackManager : MonoBehaviour
 
     public Vector3 TerritoryPoint()
     {
-        var c = HexCenter(RegionHexMap.HowlingQ, RegionHexMap.HowlingR);
+        int cq, cr;
+        HowlingCenterSmall(out cq, out cr);
+        var c = HexCenter(cq, cr);
         var o = Random.insideUnitSphere * 70f;
         o.y = 0f;
         return c + o;

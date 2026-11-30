@@ -40,7 +40,7 @@ Light:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 531346316800746160}
-  m_Enabled: 1
+  m_Enabled: 0
   serializedVersion: 10
   m_Type: 2
   m_Shape: 0
@@ -263,6 +263,7 @@ GameObject:
   - component: {fileID: -768134931306652445}
   - component: {fileID: 7356289692560819943}
   - component: {fileID: 8926634951404438334}
+  - component: {fileID: 3936581061638881996}
   m_Layer: 6
   m_Name: Player
   m_TagString: Player
@@ -331,73 +332,73 @@ MonoBehaviour:
     acceleration: 25
     deceleration: 30
     stepDistance: 0.8
-    stepDuration: 0.4
-    stepFrequency: 2.5
-    stepHop: 0
+    stepDuration: 0.44
+    stepFrequency: 2.25
+    stepHop: 0.04
   run:
     speed: 7
     acceleration: 18
     deceleration: 14
     stepDistance: 1.5
-    stepDuration: 0.2
-    stepFrequency: 3
-    stepHop: 0
+    stepDuration: 0.23
+    stepFrequency: 2.7
+    stepHop: 0.05
   sprint:
     speed: 12
     acceleration: 12
     deceleration: 6
     stepDistance: 2
-    stepDuration: 0.15
-    stepFrequency: 4
-    stepHop: 0
+    stepDuration: 0.17
+    stepFrequency: 3.6
+    stepHop: 0.06
   combatWalk:
     speed: 7
     acceleration: 15
     deceleration: 22
     stepDistance: 1
-    stepDuration: 0.2
+    stepDuration: 0.23
     stepFrequency: 1
-    stepHop: 0
+    stepHop: 0.04
   combatRun:
     speed: 8
     acceleration: 18
     deceleration: 14
     stepDistance: 1
-    stepDuration: 0.2
+    stepDuration: 0.23
     stepFrequency: 1
-    stepHop: 0
+    stepHop: 0.04
   combatSprint:
     speed: 13
     acceleration: 12
     deceleration: 6
     stepDistance: 2
-    stepDuration: 0.16
-    stepFrequency: 4.5
-    stepHop: 0
+    stepDuration: 0.18
+    stepFrequency: 4
+    stepHop: 0.05
   sneakWalk:
     speed: 2.2
     acceleration: 20
     deceleration: 28
     stepDistance: 0.35
     stepDuration: 0.4
-    stepFrequency: 1.8
-    stepHop: 0
+    stepFrequency: 1.66
+    stepHop: 0.02
   sneakRun:
     speed: 5
     acceleration: 16
     deceleration: 18
     stepDistance: 0.7
     stepDuration: 0.28
-    stepFrequency: 2.6
-    stepHop: 0
+    stepFrequency: 2.39
+    stepHop: 0.03
   sneakSprint:
     speed: 7.5
     acceleration: 12
     deceleration: 10
     stepDistance: 1.1
     stepDuration: 0.2
-    stepFrequency: 3.4
-    stepHop: 0
+    stepFrequency: 3.13
+    stepHop: 0.04
   strafeAngle: 45
   backAngle: 135
   strafeSpeedMultiplier: 0.8
@@ -1150,7 +1151,7 @@ Light:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6846430933918887357}
-  m_Enabled: 1
+  m_Enabled: 0
   serializedVersion: 10
   m_Type: 2
   m_Shape: 0
@@ -2507,3 +2508,29 @@ Transform:
     type: 3}
   m_PrefabInstance: {fileID: 8752070694873800074}
   m_PrefabAsset: {fileID: 0}
+--- !u!114 &3936581061638881996
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6846430933918887357}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 81abcae03a1743e08d35e6eab48183b2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  showIcon: 1
+  toggleKey: 289
+  onlyInDevBuilds: 1
+  closedEye: {fileID: 21300000, guid: 9cf31ef3f9e348c9856035126cc5a576, type: 3}
+  openEye: {fileID: 21300000, guid: 23dcaf10a5224688a86179367b5fb6e9, type: 3}
+  headHeight: 0
+  aboveHead: 0.6
+  iconSize: 0.8
+  closedColor: {r: 1, g: 1, b: 1, a: 1}
+  openColor: {r: 1, g: 0.35, b: 0.3, a: 1}
+  sortingOrder: 500
+  noticeThreshold: 0
+  rescanInterval: 1
+  showOpenWhenNotSneaking: 0

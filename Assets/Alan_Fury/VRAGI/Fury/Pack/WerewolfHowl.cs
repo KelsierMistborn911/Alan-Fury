@@ -56,7 +56,7 @@ public class WerewolfHowl : MonoBehaviour
     NpcPerception _perc;
     WerewolfBrain _brain;
     AudioSource _src;
-    float _cd;
+    float[] _cdByType;
     float _answerAt = -1f;
     Type _answerType;
     Vector3 _answerPos;
@@ -72,6 +72,7 @@ public class WerewolfHowl : MonoBehaviour
     void Awake()
     {
         if (IsBank) return;
+        _cdByType = new float[System.Enum.GetValues(typeof(Type)).Length];
         _perc = GetComponent<NpcPerception>();
         _brain = GetComponent<WerewolfBrain>();
         _src = GetComponent<AudioSource>();
@@ -104,11 +105,16 @@ public class WerewolfHowl : MonoBehaviour
 
         float dt = Time.deltaTime;
         var cfg = Bank;
-        if (_cd > 0f) _cd -= dt;
+        TickTypeCooldowns(dt);
 
         bool locked = _perc != null && _perc.IsLocked;
         if (locked && !_wasLocked)
-            TryEmit(Type.Contact, transform.position, force: true);
+        {
+            var pack = WerewolfPackManager.Instance;
+            // A1: Contact воет только первый залокчивший; остальные уже идут в бой через Brain.RequestCombat.
+            if (pack == null || pack.TryClaimContactHowl(this))
+                TryEmit(Type.Contact, transform.position, force: true);
+        }
         _wasLocked = locked;
 
         ChaseAlive = locked || (_perc != null && _perc.HasCue);
@@ -119,7 +125,12 @@ public class WerewolfHowl : MonoBehaviour
         {
             _expectReplyUntil = 0f;
             if (!_gotReply)
-                TryEmit(Type.LinkRequest, transform.position, force: true);
+            {
+                var pack = WerewolfPackManager.Instance;
+                // B1: LinkRequest — один релей в радиусе squadMergeMeters; один в одиночку.
+                if (pack == null || pack.TryClaimLinkRelay(this))
+                    TryEmit(Type.LinkRequest, transform.position, force: true);
+            }
         }
     }
 
@@ -187,11 +198,14 @@ public class WerewolfHowl : MonoBehaviour
     {
         if (IsBank) return false;
         var cfg = Bank;
-        if (!force && _cd > 0f) return false;
+        EnsureCdArray();
+        int idx = (int)type;
+        if (!force && idx >= 0 && idx < _cdByType.Length && _cdByType[idx] > 0f) return false;
         if (!force && IsMute() && type != Type.Contact && type != Type.BeaterPing)
             return false;
 
-        _cd = cfg.howlCooldown;
+        if (idx >= 0 && idx < _cdByType.Length)
+            _cdByType[idx] = cfg != null ? cfg.howlCooldown : howlCooldown;
         if (type == Type.Contact || type == Type.LinkRequest)
         {
             _expectReplyUntil = Time.time + 6f;
@@ -203,6 +217,20 @@ public class WerewolfHowl : MonoBehaviour
         var pack = WerewolfPackManager.Instance;
         if (pack != null) pack.OnHowl(this, type, at);
         return true;
+    }
+
+    void TickTypeCooldowns(float dt)
+    {
+        EnsureCdArray();
+        for (int i = 0; i < _cdByType.Length; i++)
+            if (_cdByType[i] > 0f) _cdByType[i] -= dt;
+    }
+
+    void EnsureCdArray()
+    {
+        int n = System.Enum.GetValues(typeof(Type)).Length;
+        if (_cdByType == null || _cdByType.Length != n)
+            _cdByType = new float[n];
     }
 
     public void Hear(Type type, Vector3 at, WerewolfHowl source)

@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &6280330040235310704
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 6152873316470860982}
+  - component: {fileID: 1022385603692888770}
+  m_Layer: 0
+  m_Name: Hex_Settlement
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &6152873316470860982
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6280330040235310704}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1022385603692888770
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6280330040235310704}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8803424d751eabe42b70ebf00ff55f56, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  kind: "\u043D\u0430\u0441\u0435\u043B\u0435\u043D\u043D\u044B\u0439 \u043F\u0443\u043D\u043A\u0442"
+  places:
+  - label: "\u0434\u043E\u043C\u0430"
+    prefab: {fileID: 2585574261192649389, guid: 60ae598089a5543478735391d1629be7,
+      type: 3}
+    sprite: {fileID: 0}
+    flat: 1
+    tint: {r: 1, g: 1, b: 1, a: 1}
+    minCount: 5
+    maxCount: 7
+    minScale: 0.9
+    maxScale: 1.15
+    minRadius: 0.12
+    maxRadius: 0.72
+  - label: "\u043B\u0443\u0436\u0430"
+    prefab: {fileID: 0}
+    sprite: {fileID: 0}
+    flat: 1
+    tint: {r: 1, g: 1, b: 1, a: 1}
+    minCount: 1
+    maxCount: 2
+    minScale: 0.8
+    maxScale: 1.2
+    minRadius: 0.15
+    maxRadius: 0.8
+  edgeMargin: 0.1
+  avoidRoad: 1
+  roadClear: 0.22
+  minSpacing: 0.12

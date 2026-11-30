@@ -10,6 +10,11 @@ public class PlayerResources : MonoBehaviour, IDamageable
     public float maxStamina = 100f;
     public float staminaRegenPerSecond = 25f;
     public float staminaRegenDelay = 0.5f;
+    public const float StaminaCellSize = 20f;
+    public const int StaminaCellCount = 5;
+    public const int MinStaminaCells = 1;
+    public float maxRecoverRestSeconds = 30f;
+    public float maxRecoverFillSeconds = 30f;
 
     [Header("Мана")]
     public float maxMana = 100f;
@@ -54,6 +59,9 @@ public class PlayerResources : MonoBehaviour, IDamageable
     // Таймеры восстановления
     private float healthRegenTimer;
     private float staminaRegenTimer;
+    private float _fullMaxStamina;
+    private bool _recoveringMaxFill;
+    private float _maxRecoverTimer;
     private float manaRegenTimer;
     private float guardRegenTimer;
 
@@ -74,6 +82,9 @@ public class PlayerResources : MonoBehaviour, IDamageable
         CurrentStamina = maxStamina;
         CurrentMana = maxMana;
         CurrentGuard = maxGuard;
+        _fullMaxStamina = StaminaCellCount * StaminaCellSize;
+        maxStamina = Mathf.Clamp(maxStamina, StaminaCellSize * MinStaminaCells, _fullMaxStamina);
+        CurrentStamina = Mathf.Min(CurrentStamina, maxStamina);
         _combat = GetComponent<HumanoidCombat>();
         _loco = GetComponent<HumanoidLocomotion>();
     }
@@ -85,6 +96,7 @@ public class PlayerResources : MonoBehaviour, IDamageable
     {
         RegenHealth();
         RegenStamina();
+        TickMaxRecover();
         RegenMana();
         RegenGuard();
     }
@@ -211,10 +223,87 @@ public class PlayerResources : MonoBehaviour, IDamageable
         {
             CurrentStamina -= amount;
             staminaRegenTimer = staminaRegenDelay;
+            ResetMaxRecoverWait();
             onStaminaChanged?.Invoke(CurrentStamina);
             return true;
         }
         return false;
+    }
+
+    public bool CanAffordOrSecondWind(float amount)
+    {
+        if (amount <= 0f) return true;
+        if (CurrentStamina >= amount) return true;
+        return CanSecondWind() && StaminaAfterSecondWind() >= amount;
+    }
+
+    public bool TrySpendOrSecondWind(float amount)
+    {
+        if (amount <= 0f) return true;
+        if (CurrentStamina >= amount)
+            return SpendStamina(amount);
+        if (CurrentStamina > 0.0001f)
+            return false;
+        if (!TrySecondWind())
+            return false;
+        return SpendStamina(amount);
+    }
+
+    bool CanSecondWind()
+    {
+        return CurrentStamina <= 0.0001f
+            && maxStamina > StaminaCellSize * MinStaminaCells + 0.01f;
+    }
+
+    float StaminaAfterSecondWind()
+    {
+        return Mathf.Max(StaminaCellSize * MinStaminaCells, maxStamina - StaminaCellSize);
+    }
+
+    bool TrySecondWind()
+    {
+        if (!CanSecondWind()) return false;
+        maxStamina = StaminaAfterSecondWind();
+        CurrentStamina = maxStamina;
+        staminaRegenTimer = staminaRegenDelay;
+        ResetMaxRecoverWait();
+        onStaminaChanged?.Invoke(CurrentStamina);
+        return true;
+    }
+
+    void ResetMaxRecoverWait()
+    {
+        _recoveringMaxFill = false;
+        _maxRecoverTimer = 0f;
+    }
+
+    void TickMaxRecover()
+    {
+        if (maxStamina >= _fullMaxStamina - 0.01f)
+        {
+            ResetMaxRecoverWait();
+            return;
+        }
+
+        _maxRecoverTimer += Time.deltaTime;
+        if (!_recoveringMaxFill)
+        {
+            if (_maxRecoverTimer >= maxRecoverRestSeconds)
+            {
+                _recoveringMaxFill = true;
+                _maxRecoverTimer = 0f;
+            }
+            return;
+        }
+
+        if (_maxRecoverTimer >= maxRecoverFillSeconds)
+        {
+            maxStamina = Mathf.Min(_fullMaxStamina, maxStamina + StaminaCellSize);
+            CurrentStamina = Mathf.Min(CurrentStamina, maxStamina);
+            onStaminaChanged?.Invoke(CurrentStamina);
+            _recoveringMaxFill = false;
+            _maxRecoverTimer = 0f;
+        }
     }
 
     // ==================== Мана ====================
@@ -283,6 +372,7 @@ public class PlayerResources : MonoBehaviour, IDamageable
             CurrentStamina -= fromStamina;
             remaining -= fromStamina;
             staminaRegenTimer = staminaRegenDelay;
+            ResetMaxRecoverWait();
             onStaminaChanged?.Invoke(CurrentStamina);
         }
 

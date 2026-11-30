@@ -10,7 +10,7 @@ using System.Text;
 /// </summary>
 public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
 {
-    public enum Zone : byte { None = 0, Grove = 1, Forest = 2, Thicket = 3, Clearing = 4, ForestBorder = 5 }
+    public enum Zone : byte { None = 0, Grove = 1, Forest = 2, Thicket = 3, Clearing = 4, ForestBorder = 5, DarkForest = 6 }
     public enum LayerKind : byte { MainForest = 0, SmallTree = 1, Bush = 2, Plant = 3, Grass = 4 }
 
     [System.Serializable]
@@ -44,19 +44,19 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         [Tooltip("Если MaxHeight — высота укрытия над землёй (м).")]
         public float maxCoverHeight = 2.5f;
 
-        [Header("Зоны укрытия вокруг ствола (радиусы в клетках, только деревья)")]
+        [Header("Legacy cover settings (trees now use fixed 0 / 1.5m / 1m rings)")]
         [Tooltip("Торчащие корни: вокруг ствола зоны укрытия. Внутренняя зона сильнее и не перезаписывается внешней.")]
-        public bool hasProtrudingRoots = false;
+        [HideInInspector] public bool hasProtrudingRoots = true;
         [Tooltip("Радиус полного укрытия (клетки). 0 = нет.")]
-        public int fullCoverRadiusCells = 1;
+        [HideInInspector] public int fullCoverRadiusCells = 0;
         [Tooltip("Радиус высокого укрытия (клетки). 0 = нет.")]
-        public int highCoverRadiusCells = 2;
+        [HideInInspector] public int highCoverRadiusCells = 1;
         [Tooltip("Высота высокого укрытия над землёй клетки (м).")]
-        public float highCoverHeight = 2f;
+        [HideInInspector] public float highCoverHeight = 1.5f;
         [Tooltip("Радиус укрытия от корней (клетки). 0 = нет.")]
-        public int rootCoverRadiusCells = 4;
+        [HideInInspector] public int rootCoverRadiusCells = 2;
         [Tooltip("Высота укрытия от корней над землёй клетки (м).")]
-        public float rootCoverHeight = 1f;
+        [HideInInspector] public float rootCoverHeight = 1f;
 
         [HideInInspector] public Mesh resolvedMesh;
         [HideInInspector] public List<MeshPart> parts;
@@ -115,6 +115,26 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
     [HideInInspector] public float grassUnderTreeMult = 0.28f;
     [HideInInspector] public float grassClusterNoiseScale = 0.09f;
     [HideInInspector] public Vector2 grassClusterOffset = new Vector2(41.2f, 8.7f);
+
+    [Header("Темный лес (Воющая пуща): группы деревьев и коридоры")]
+    [Tooltip("Шаг ячеек кластеров, в клетках MapGrid. Одна ячейка — одна густая группа деревьев.")]
+    [Min(4)] public int darkClusterCell = 16;
+    [Tooltip("Полуширина коридора между группами, в клетках (по границе ячеек Вороного).")]
+    [Min(0.5f)] public float darkCorridorHalf = 1.6f;
+    [Tooltip("Множитель плотности деревьев внутри группы (густо).")]
+    [Range(1f, 3f)] public float darkClusterBoost = 1.6f;
+    [Tooltip("Множитель плотности деревьев в коридоре. 0 = чистый проход.")]
+    [Range(0f, 1f)] public float darkCorridorMult = 0f;
+    [Tooltip("Множитель кустов в коридоре (чтобы проход был виден и проходим).")]
+    [Range(0f, 1f)] public float darkCorridorBushMult = 0.25f;
+
+    [Header("Проходимость")]
+    [Tooltip("Cost клеток корней вокруг ствола (кольца 1..rootMoveRadiusCells). Не понижает уже выставленный.")]
+    public float rootMoveCost = 2.75f;
+    [Tooltip("Сколько колец вокруг ствола считаются корнями (макс. 2 = зона 5x5).")]
+    [Range(0, 2)] public int rootMoveRadiusCells = 2;
+    [Tooltip("Cost клетки куста.")]
+    public float bushMoveCost = 2.2f;
 
     public bool IsReady => _ready;
     public ICellGround streamGround;
@@ -444,6 +464,7 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
                             int lx = x - cellOx;
                             int lz = z - cellOz;
                             if (!mapGrid.CanPlace(lx, lz, fp, fp, anchorCenter: true)) continue;
+                            if (layer.IsTree && TreesTooClose(lx, lz, 5)) continue; // мин. ~3-4 свободных клетки между центрами
                             if (!stream && FootprintHitsRoad(x, z, fp)) continue;
                         }
 
@@ -505,10 +526,8 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
                             int lx = x - cellOx;
                             int lz = z - cellOz;
                             mapGrid.Occupy(lx, lz, fp, fp, MapGrid.OccupancyFlags.Tree, anchorCenter: true);
-                            ResolveCover(layer, v, out var coverMode, out var coverH);
-                            mapGrid.SetSightCover(lx, lz, fp, fp, coverMode, coverH, anchorCenter: true);
-                            if (v.hasProtrudingRoots)
-                                StampZoneCover(lx, lz, v);
+                            mapGrid.Occupy(lx, lz, 1, 1, MapGrid.OccupancyFlags.TreeTrunk, anchorCenter: true);
+                            StampZoneCover(lx, lz, v);
                         }
                         else if (layer.kind == LayerKind.Bush && mapGrid != null && mapGrid.IsReady)
                         {
@@ -516,6 +535,7 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
                             int lz = z - cellOz;
                             ResolveCover(layer, v, out var coverMode, out var coverH);
                             mapGrid.SetSightCover(lx, lz, 1, 1, coverMode, coverH, anchorCenter: true);
+                            mapGrid.RaiseCost(lx, lz, bushMoveCost);
                         }
                     }
                 }
@@ -596,33 +616,22 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
     private int _zx0, _zz0, _zx1, _zz1;
     private readonly List<Vector3> _coverTmp = new List<Vector3>();
 
-    // Круг радиуса r в клетках: dx²+dz² <= r²+r (как кольца чанков). r<=0 — зоны нет.
-    private static int ZoneR2(int r) => r <= 0 ? -1 : r * r + r;
+    // The local terrain grid is square: ring 1 = 8 neighbors, ring 2 = 16.
+    // Fixed gameplay contract, also applied to old serialized variants (legacy fields kept for compatibility).
+    private static int MaxZoneRadius(NatureVariant v) => 2;
 
-    private static int MaxZoneRadius(NatureVariant v)
-        => Mathf.Max(0, Mathf.Max(v.fullCoverRadiusCells, Mathf.Max(v.highCoverRadiusCells, v.rootCoverRadiusCells)));
-
-    // Слияние в MapGrid: Full побеждает, иначе max высоты — внутренняя зона не понижается внешней.
     private void StampZoneCover(int cx, int cz, NatureVariant v)
     {
-        int R = MaxZoneRadius(v);
-        if (R == 0) return;
-        int f2 = ZoneR2(v.fullCoverRadiusCells);
-        int h2 = v.highCoverHeight > 0f ? ZoneR2(v.highCoverRadiusCells) : -1;
-        int r2 = v.rootCoverHeight > 0f ? ZoneR2(v.rootCoverRadiusCells) : -1;
-        for (int dx = -R; dx <= R; dx++)
-        {
-            for (int dz = -R; dz <= R; dz++)
+        for (int dx = -2; dx <= 2; dx++)
+            for (int dz = -2; dz <= 2; dz++)
             {
-                int d2 = dx * dx + dz * dz;
-                if (d2 <= f2)
-                    mapGrid.SetSightCover(cx + dx, cz + dz, 1, 1, MapGrid.SightCoverMode.Full, 0f, anchorCenter: true);
-                else if (d2 <= h2)
-                    mapGrid.SetSightCover(cx + dx, cz + dz, 1, 1, MapGrid.SightCoverMode.MaxHeight, v.highCoverHeight, anchorCenter: true);
-                else if (d2 <= r2)
-                    mapGrid.SetSightCover(cx + dx, cz + dz, 1, 1, MapGrid.SightCoverMode.MaxHeight, v.rootCoverHeight, anchorCenter: true);
+                int ring = Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dz));
+                mapGrid.SetSightCover(cx + dx, cz + dz, 1, 1,
+                    ring == 0 ? MapGrid.SightCoverMode.Full : MapGrid.SightCoverMode.MaxHeight,
+                    ring == 1 ? 1.5f : ring == 2 ? 1f : 0f, anchorCenter: true);
+                if (ring >= 1 && ring <= rootMoveRadiusCells)
+                    mapGrid.RaiseCost(cx + dx, cz + dz, rootMoveCost);
             }
-        }
     }
 
     // Снять укрытие в зоне дерева (кроме клеток, занятых деревьями). Перекрытия потом восстанавливает RestampCoverInBounds.
@@ -630,16 +639,15 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
     {
         int R = MaxZoneRadius(v);
         if (R == 0) return;
-        int R2 = ZoneR2(R);
         for (int dx = -R; dx <= R; dx++)
         {
             for (int dz = -R; dz <= R; dz++)
             {
-                if (dx * dx + dz * dz > R2) continue;
                 int x = cx + dx;
                 int z = cz + dz;
-                if (mapGrid.HasFlag(x, z, MapGrid.OccupancyFlags.Tree)) continue;
+                if (mapGrid.HasFlag(x, z, MapGrid.OccupancyFlags.TreeTrunk)) continue;
                 mapGrid.ClearSightCover(x, z, 1, 1, anchorCenter: true);
+                mapGrid.ResetCost(x, z, 1, 1, anchorCenter: true);
             }
         }
         if (!_zoneDirty)
@@ -693,7 +701,7 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
             var v = allVariants[vi];
             var layer = variantLayer[vi];
             if (v == null || layer == null) continue;
-            bool zones = layer.IsTree && v.hasProtrudingRoots;
+            bool zones = layer.IsTree;
             bool bush = layer.kind == LayerKind.Bush;
             if (!zones && !bush) continue;
             var bm = MapGrid.SightCoverMode.None;
@@ -701,16 +709,19 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
             if (bush)
             {
                 ResolveCover(layer, v, out bm, out bh);
-                if (bm == MapGrid.SightCoverMode.None) continue;
             }
             int reach = zones ? MaxZoneRadius(v) : 0;
             CollectInstancePositions(v, _coverTmp);
             for (int i = 0; i < _coverTmp.Count; i++)
             {
-                mapGrid.WorldToCell(_coverTmp[i], out int cx, out int cz);
+                mapGrid.WorldToContainingCell(_coverTmp[i], out int cx, out int cz);
                 if (cx + reach < x0 || cx - reach > x1 || cz + reach < z0 || cz - reach > z1) continue;
                 if (zones) StampZoneCover(cx, cz, v);
-                else mapGrid.SetSightCover(cx, cz, 1, 1, bm, bh, anchorCenter: true);
+                else
+                {
+                    mapGrid.SetSightCover(cx, cz, 1, 1, bm, bh, anchorCenter: true);
+                    mapGrid.RaiseCost(cx, cz, bushMoveCost);
+                }
             }
         }
         _coverTmp.Clear();
@@ -720,11 +731,10 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         ref bool any, ref int bx0, ref int bz0, ref int bx1, ref int bz1)
     {
         Vector3 p = m.GetColumn(3);
-        mapGrid.WorldToCell(p, out int cx, out int cz);
+        mapGrid.WorldToContainingCell(p, out int cx, out int cz);
         mapGrid.ClearOccupancy(cx, cz, fp, fp, MapGrid.OccupancyFlags.Tree, anchorCenter: true, rebuild: false);
-        mapGrid.ClearSightCover(cx, cz, fp, fp, anchorCenter: true);
-        if (v != null && v.hasProtrudingRoots)
-            ClearZoneCover(cx, cz, v);
+        mapGrid.ClearOccupancy(cx, cz, 1, 1, MapGrid.OccupancyFlags.TreeTrunk, anchorCenter: true, rebuild: false);
+        ClearZoneCover(cx, cz, v);
 
         int hx = fp / 2;
         int hz = fp / 2;
@@ -750,9 +760,21 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         ref bool any, ref int bx0, ref int bz0, ref int bx1, ref int bz1)
     {
         Vector3 p = m.GetColumn(3);
-        mapGrid.WorldToCell(p, out int cx, out int cz);
-        if (mapGrid.HasFlag(cx, cz, MapGrid.OccupancyFlags.Tree)) return;
+        mapGrid.WorldToContainingCell(p, out int cx, out int cz);
+        if (mapGrid.HasFlag(cx, cz, MapGrid.OccupancyFlags.TreeTrunk)) return;
         mapGrid.ClearSightCover(cx, cz, 1, 1, anchorCenter: true);
+        mapGrid.ResetCost(cx, cz, 1, 1, anchorCenter: true);
+        // Clearing a bush may also remove an overlapping tree-root cover stamp.
+        if (!_zoneDirty)
+        {
+            _zoneDirty = true;
+            _zx0 = _zx1 = cx; _zz0 = _zz1 = cz;
+        }
+        else
+        {
+            _zx0 = Mathf.Min(_zx0, cx); _zx1 = Mathf.Max(_zx1, cx);
+            _zz0 = Mathf.Min(_zz0, cz); _zz1 = Mathf.Max(_zz1, cz);
+        }
 
         if (!any)
         {
@@ -834,6 +856,13 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         float dens = GetDensity(layer, zone);
         if (streamGround is LocationStream hexStream)
             dens *= hexStream.DensityAt(x, z);
+        if (zone == Zone.DarkForest && layer != null
+            && (layer.IsTree || layer.kind == LayerKind.Bush))
+        {
+            bool corridor = DarkForestCorridor(x, z);
+            if (layer.IsTree) dens = corridor ? dens * darkCorridorMult : Mathf.Min(0.95f, dens * darkClusterBoost);
+            else if (corridor) dens *= darkCorridorBushMult;
+        }
         if (layer == null || layer.kind != LayerKind.Grass) return dens;
         if (CellHasTree(x, z)) dens *= grassUnderTreeMult;
         float n = Mathf.PerlinNoise(
@@ -843,10 +872,54 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         return Mathf.Clamp01(dens);
     }
 
+    /// <summary>
+    /// Темный лес: клетки делятся на ячейки darkClusterCell×darkClusterCell со сдвинутым центром (Вороной, F1/F2).
+    /// Коридор — полоса вдоль границы ячеек: (F2 − F1)/2 &lt; darkCorridorHalf. Границы Вороного связны,
+    /// поэтому коридоры образуют сеть проходов между густыми группами. Только от абсолютных клеток — стабильно
+    /// между секторами и при стриминге.
+    /// </summary>
+    public bool DarkForestCorridor(int x, int z)
+    {
+        int cell = Mathf.Max(4, darkClusterCell);
+        int cx = Mathf.FloorToInt(x / (float)cell);
+        int cz = Mathf.FloorToInt(z / (float)cell);
+        float px = x + 0.5f, pz = z + 0.5f;
+        float f1 = float.MaxValue, f2 = float.MaxValue;
+        for (int dz = -1; dz <= 1; dz++)
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                int gx = cx + dx, gz = cz + dz;
+                float sx = (gx + Mathf.Lerp(0.25f, 0.75f, Hash01(gx, gz, 977, 1))) * cell;
+                float sz = (gz + Mathf.Lerp(0.25f, 0.75f, Hash01(gx, gz, 977, 2))) * cell;
+                float d = Mathf.Sqrt((px - sx) * (px - sx) + (pz - sz) * (pz - sz));
+                if (d < f1) { f2 = f1; f1 = d; }
+                else if (d < f2) f2 = d;
+            }
+        return (f2 - f1) * 0.5f < darkCorridorHalf;
+    }
+
     private bool CellHasTree(int x, int z)
     {
         if (mapGrid == null || !mapGrid.IsReady) return false;
         return mapGrid.HasFlag(x, z, MapGrid.OccupancyFlags.Tree);
+    }
+
+    /// <summary>Есть ли уже дерево ближе чем minCells клеток (по клеткам с флагом Tree).</summary>
+    private bool TreesTooClose(int cx, int cz, int minCells)
+    {
+        if (mapGrid == null || !mapGrid.IsReady || minCells <= 0) return false;
+        int r2 = minCells * minCells;
+        for (int dx = -minCells; dx <= minCells; dx++)
+        {
+            for (int dz = -minCells; dz <= minCells; dz++)
+            {
+                if (dx * dx + dz * dz >= r2) continue;
+                if (dx == 0 && dz == 0) continue;
+                if (mapGrid.HasFlag(cx + dx, cz + dz, MapGrid.OccupancyFlags.Tree))
+                    return true;
+            }
+        }
+        return false;
     }
 
     [ContextMenu("Dump Settings")]
@@ -892,7 +965,8 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
             sb.Append(" footprint=").Append(L.footprint).Append('\n');
             if (forest != null)
             {
-                sb.Append("      dens T/F/G/B=").Append(forest.DensityFor(Zone.Thicket, L.kind)).Append('/')
+                sb.Append("      dens T/D/F/G/B=").Append(forest.DensityFor(Zone.Thicket, L.kind)).Append('/')
+                    .Append(forest.DensityFor(Zone.DarkForest, L.kind)).Append('/')
                     .Append(forest.DensityFor(Zone.Forest, L.kind)).Append('/')
                     .Append(forest.DensityFor(Zone.Grove, L.kind)).Append('/')
                     .Append(forest.DensityFor(Zone.ForestBorder, L.kind)).Append('\n');

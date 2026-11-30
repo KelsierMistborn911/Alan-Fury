@@ -1,0 +1,259 @@
+﻿diff --git a/Assets/Alan_Fury/Map/Grass/GrassStrip.shader b/Assets/Alan_Fury/Map/Grass/GrassStrip.shader
+index 7a700a8..24b1a5a 100644
+--- a/Assets/Alan_Fury/Map/Grass/GrassStrip.shader
++++ b/Assets/Alan_Fury/Map/Grass/GrassStrip.shader
+@@ -71,12 +71,13 @@ Shader "Nature/GrassStrip"
+                 Varyings o;
+                 float3 pos = TransformObjectToWorld(v.positionOS.xyz);
+                 float tip = v.uv.y;
++                float taper = 1.0 - tip; // вытянутый треугольник
+ 
+                 float3 toCam = GetCameraPositionWS() - pos;
+                 toCam.y = 0;
+                 float lenSq = dot(toCam, toCam);
+                 float3 right = lenSq > 0.000001 ? cross(float3(0, 1, 0), toCam * rsqrt(lenSq)) : float3(1, 0, 0);
+-                pos += right * ((v.uv.x - 0.5) * _Width);
++                // ширина теперь в меше: основание треугольника (GrassField.EmitStrip), здесь больше не раздвигаем
+ 
+                 float phase = dot(v.tuftCenterWS, float2(0.17, 0.13));
+                 float wind = sin(_Time.y * _WindSpeed + phase) * _WindStrength * tip;
+diff --git a/Assets/Alan_Fury/Nature/Forest.asset b/Assets/Alan_Fury/Nature/Forest.asset
+index 4d6b598..5eebcdc 100644
+--- a/Assets/Alan_Fury/Nature/Forest.asset
++++ b/Assets/Alan_Fury/Nature/Forest.asset
+@@ -17,7 +17,7 @@ MonoBehaviour:
+     slots:
+     - name: "\u041E\u0441\u043D\u043E\u0432\u043D\u043E\u0439 \u043B\u0435\u0441"
+       kind: 0
+-      density: 0.85
++      density: 0.55
+       enabled: 1
+     - name: "\u041C\u0430\u043B\u0435\u043D\u044C\u043A\u0438\u0435 \u0434\u0435\u0440\u0435\u0432\u044C\u044F"
+       kind: 1
+@@ -33,18 +33,41 @@ MonoBehaviour:
+       enabled: 1
+     - name: "\u0422\u0440\u0430\u0432\u0430"
+       kind: 4
+-      density: 0.12
++      density: 0.18
++      enabled: 1
++  darkForest:
++    name: "\u0422\u0435\u043C\u043D\u044B\u0439 \u043B\u0435\u0441"
++    slots:
++    - name: "\u041E\u0441\u043D\u043E\u0432\u043D\u043E\u0439 \u043B\u0435\u0441"
++      kind: 0
++      density: 0.45
++      enabled: 1
++    - name: "\u041C\u0430\u043B\u0435\u043D\u044C\u043A\u0438\u0435 \u0434\u0435\u0440\u0435\u0432\u044C\u044F"
++      kind: 1
++      density: 0.24
++      enabled: 1
++    - name: "\u041A\u0443\u0441\u0442\u044B"
++      kind: 2
++      density: 0.4
++      enabled: 1
++    - name: "\u0420\u0430\u0441\u0442\u0435\u043D\u0438\u044F"
++      kind: 3
++      density: 0.2
++      enabled: 1
++    - name: "\u0422\u0440\u0430\u0432\u0430"
++      kind: 4
++      density: 0.49
+       enabled: 1
+   forest:
+     name: "\u041B\u0435\u0441"
+     slots:
+     - name: "\u041E\u0441\u043D\u043E\u0432\u043D\u043E\u0439 \u043B\u0435\u0441"
+       kind: 0
+-      density: 0.55
++      density: 0.35
+       enabled: 1
+     - name: "\u041C\u0430\u043B\u0435\u043D\u044C\u043A\u0438\u0435 \u0434\u0435\u0440\u0435\u0432\u044C\u044F"
+       kind: 1
+-      density: 0.2
++      density: 0.12
+       enabled: 1
+     - name: "\u041A\u0443\u0441\u0442\u044B"
+       kind: 2
+@@ -56,7 +79,7 @@ MonoBehaviour:
+       enabled: 1
+     - name: "\u0422\u0440\u0430\u0432\u0430"
+       kind: 4
+-      density: 0.55
++      density: 0.8
+       enabled: 1
+   grove:
+     name: "\u0420\u043E\u0449\u0430"
+@@ -79,7 +102,7 @@ MonoBehaviour:
+       enabled: 1
+     - name: "\u0422\u0440\u0430\u0432\u0430"
+       kind: 4
+-      density: 0.7
++      density: 0.95
+       enabled: 1
+   border:
+     name: "\u0413\u0440\u0430\u043D\u0438\u0446\u0430 \u043B\u0435\u0441\u0430"
+@@ -102,5 +125,5 @@ MonoBehaviour:
+       enabled: 1
+     - name: "\u0422\u0440\u0430\u0432\u0430"
+       kind: 4
+-      density: 0.4
++      density: 0.6
+       enabled: 1
+diff --git a/Assets/Alan_Fury/Scenes/SampleScene.unity b/Assets/Alan_Fury/Scenes/SampleScene.unity
+index 9f3c4cf..d884ded 100644
+--- a/Assets/Alan_Fury/Scenes/SampleScene.unity
++++ b/Assets/Alan_Fury/Scenes/SampleScene.unity
+@@ -1892,7 +1892,7 @@ MonoBehaviour:
+   alphaTransform: {fileID: 0}
+   spawnArcHalfAngle: 40
+   maxAttackers: 3
+-  slotCheckInterval: 1
++  slotCheckInterval: 6
+   attackMinHealth: 0.4
+   attackMaxFear: 0.5
+   slotStealMargin: 2
+@@ -2084,6 +2084,92 @@ CharacterController:
+   m_SkinWidth: 0.08
+   m_MinMoveDistance: 0.001
+   m_Center: {x: 0, y: 0, z: 0}
++--- !u!1 &8800000000001001
++GameObject:
++  m_ObjectHideFlags: 0
++  m_CorrespondingSourceObject: {fileID: 0}
++  m_PrefabInstance: {fileID: 0}
++  m_PrefabAsset: {fileID: 0}
++  serializedVersion: 6
++  m_Component:
++  - component: {fileID: 8800000000001002}
++  - component: {fileID: 8800000000001003}
++  - component: {fileID: 8800000000001004}
++  m_Layer: 0
++  m_Name: FaunaHerd
++  m_TagString: Untagged
++  m_Icon: {fileID: 0}
++  m_NavMeshLayer: 0
++  m_StaticEditorFlags: 0
++  m_IsActive: 1
++--- !u!4 &8800000000001002
++Transform:
++  m_ObjectHideFlags: 0
++  m_CorrespondingSourceObject: {fileID: 0}
++  m_PrefabInstance: {fileID: 0}
++  m_PrefabAsset: {fileID: 0}
++  m_GameObject: {fileID: 8800000000001001}
++  serializedVersion: 2
++  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
++  m_LocalPosition: {x: 0, y: 0, z: 0}
++  m_LocalScale: {x: 1, y: 1, z: 1}
++  m_ConstrainProportionsScale: 0
++  m_Children: []
++  m_Father: {fileID: 0}
++  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
++--- !u!114 &8800000000001003
++MonoBehaviour:
++  m_ObjectHideFlags: 0
++  m_CorrespondingSourceObject: {fileID: 0}
++  m_PrefabInstance: {fileID: 0}
++  m_PrefabAsset: {fileID: 0}
++  m_GameObject: {fileID: 8800000000001001}
++  m_Enabled: 1
++  m_EditorHideFlags: 0
++  m_Script: {fileID: 11500000, guid: 1ce0f44996e129b499aa3d953e05328a, type: 3}
++  m_Name: 
++  m_EditorClassIdentifier: 
++  pathfinder: {fileID: 0}
++  mapGrid: {fileID: 0}
++  trails: {fileID: 8800000000001004}
++  deerPrefab: {fileID: 0}
++  herdSize: 4
++  spawnRadius: 6
++  spawnOnStart: 1
++  pathfinderWaitTimeout: 120
++  huntSound: {fileID: 0}
++  huntVolume: 0.7
++  huntCooldown: 8
++  logLifecycle: 1
++  useDebugCapsules: 1
++  capsuleHeight: 2.2
++  capsuleRadius: 0.55
++  capsuleColor: {r: 1, g: 0.15, b: 0.85, a: 1}
++--- !u!114 &8800000000001004
++MonoBehaviour:
++  m_ObjectHideFlags: 0
++  m_CorrespondingSourceObject: {fileID: 0}
++  m_PrefabInstance: {fileID: 0}
++  m_PrefabAsset: {fileID: 0}
++  m_GameObject: {fileID: 8800000000001001}
++  m_Enabled: 1
++  m_EditorHideFlags: 0
++  m_Script: {fileID: 11500000, guid: 8bd84b8026467fa45b5a624b6e5275d0, type: 3}
++  m_Name: 
++  m_EditorClassIdentifier: 
++  mapGrid: {fileID: 0}
++  pathfinder: {fileID: 0}
++  heightSource: {fileID: 0}
++  mapLayout: {fileID: 0}
++  naturePlacement: {fileID: 0}
++  locationStream: {fileID: 0}
++  targetGrazePoints: 4
++  minGrazeSeparation: 35
++  trailWidthCells: 1
++  waypointsPerSegment: 3
++  drawGizmos: 1
++  grazeGizmoColor: {r: 0.55, g: 0.85, b: 0.25, a: 0.9}
++  trailGizmoColor: {r: 0.55, g: 0.4, b: 0.2, a: 0.85}
+ --- !u!1660057539 &9223372036854775807
+ SceneRoots:
+   m_ObjectHideFlags: 0
+@@ -2101,3 +2187,4 @@ SceneRoots:
+   - {fileID: 587254899}
+   - {fileID: 655820029}
+   - {fileID: 1531545561}
++  - {fileID: 8800000000001002}
+diff --git a/Packages/manifest.json b/Packages/manifest.json
+index ec46a6b..3771a97 100644
+--- a/Packages/manifest.json
++++ b/Packages/manifest.json
+@@ -2,6 +2,7 @@
+   "dependencies": {
+     "com.unity.2d.sprite": "1.0.0",
+     "com.unity.collab-proxy": "2.12.4",
++    "com.unity.formats.fbx": "4.2.1",
+     "com.unity.ide.rider": "3.0.31",
+     "com.unity.ide.visualstudio": "2.0.22",
+     "com.unity.ide.vscode": "1.2.5",
+diff --git a/Packages/packages-lock.json b/Packages/packages-lock.json
+index 7aac0bf..b743f35 100644
+--- a/Packages/packages-lock.json
++++ b/Packages/packages-lock.json
+@@ -1,5 +1,12 @@
+ {
+   "dependencies": {
++    "com.autodesk.fbx": {
++      "version": "4.2.1",
++      "depth": 1,
++      "source": "registry",
++      "dependencies": {},
++      "url": "https://packages.unity.com"
++    },
+     "com.unity.2d.sprite": {
+       "version": "1.0.0",
+       "depth": 0,
+@@ -40,6 +47,16 @@
+       "dependencies": {},
+       "url": "https://packages.unity.com"
+     },
++    "com.unity.formats.fbx": {
++      "version": "4.2.1",
++      "depth": 0,
++      "source": "registry",
++      "dependencies": {
++        "com.autodesk.fbx": "4.2.1",
++        "com.unity.timeline": "1.7.1"
++      },
++      "url": "https://packages.unity.com"
++    },
+     "com.unity.ide.rider": {
+       "version": "3.0.31",
+       "depth": 0,

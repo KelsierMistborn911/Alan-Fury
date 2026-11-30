@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>
 /// Боевая машина гуманоида. Без Input / Camera.
@@ -498,7 +498,7 @@ public class HumanoidCombat : MonoBehaviour
         currentWeapon = loadout != null ? loadout.GetMainWeapon() : null;
         if (currentWeapon == null) return false;
         if (currentWeapon.isRanged) return false;
-        if (resources != null && !resources.HasStamina(currentWeapon.staminaCost * 0.5f))
+        if (resources != null && !resources.CanAffordOrSecondWind(currentWeapon.staminaCost * 0.5f))
             return false;
         StartHoldAttack();
         return true;
@@ -601,9 +601,7 @@ public class HumanoidCombat : MonoBehaviour
     protected bool TrySpendStamina(float cost)
     {
         if (resources == null) return true;
-        if (!resources.HasStamina(cost)) return false;
-        resources.SpendStamina(cost);
-        return true;
+        return resources.TrySpendOrSecondWind(cost);
     }
 
     void PrepareLightAttack()
@@ -848,7 +846,7 @@ public class HumanoidCombat : MonoBehaviour
         }
 
         float cost = Mathf.Lerp(currentWeapon.staminaCost * 0.5f, currentWeapon.staminaCost, ChargePercent);
-        if (resources != null) resources.SpendStamina(cost);
+        if (resources != null) resources.TrySpendOrSecondWind(cost);
 
         BeginWindupThenAttack(fromBlock: false);
     }

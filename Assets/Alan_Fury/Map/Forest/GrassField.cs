@@ -236,7 +236,7 @@ public class GrassField : MonoBehaviour
         _border = _stream ? 0 : Mathf.Max(0, skipBorderCells);
         _sectorSize = naturePlacement != null ? Mathf.Max(1, naturePlacement.sectorSize) : 16;
         stripWidth = 0.09f;
-        stripHeight = 0.76f;
+        stripHeight = 0.62f;
         stripsPerCell = 24;
         pushStrength = 0.4f;
         cellKeep = 0.98f;
@@ -330,42 +330,54 @@ public class GrassField : MonoBehaviour
         _tuft.Clear();
         _cols.Clear();
 
-        for (int x = x0; x < x1; x++)
+        // непрерывная сетка на весь сектор: шаг от stripsPerCell, точки только в клетках с травой
+        int side = Mathf.Max(2, Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1, stripsPerCell))));
+        float step = _ts / side;
+        float jitter = step * 0.28f;
+        float mapX0 = _origin.x + x0 * _ts;
+        float mapZ0 = _origin.z + z0 * _ts;
+        int nx = Mathf.CeilToInt((x1 - x0) * side);
+        int nz = Mathf.CeilToInt((z1 - z0) * side);
+
+        for (int ix = 0; ix < nx; ix++)
         {
-            for (int z = z0; z < z1; z++)
+            for (int iz = 0; iz < nz; iz++)
             {
+                float jx = (Hash01(sx, sz, ix, iz) - 0.5f) * 2f * jitter;
+                float jz = (Hash01(sx, sz, ix + 17, iz + 11) - 0.5f) * 2f * jitter;
+                float px = mapX0 + (ix + 0.5f) * step + jx;
+                float pz = mapZ0 + (iz + 0.5f) * step + jz;
+
+                int x = Mathf.FloorToInt((px - _origin.x) / _ts);
+                int z = Mathf.FloorToInt((pz - _origin.z) / _ts);
+                if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
                 if (!_stream && (x < _border || z < _border || x >= _w - _border || z >= _d - _border))
                     continue;
                 if (!AcceptCell(x, z)) continue;
 
-                float mapX = _origin.x + x * _ts;
-                float mapZ = _origin.z + z * _ts;
-                float open = OpenAt(mapX + _ts * 0.5f, mapZ + _ts * 0.5f) * CellOpen(x, z);
-                if (open < 0.05f) continue;
+                // мягкий край только внутри клетки зоны травы
+                float edge = EdgeSoft(x, z, px, pz);
+                if (edge < 0.08f) continue;
 
-                int n = Mathf.Max(8, Mathf.RoundToInt(stripsPerCell * Mathf.Lerp(0.75f, 1f, open)));
-                // клетка плоская: своя высота + луч вниз на реальный меш (после чистки террас)
-                float yBase = GroundY(mapX + _ts * 0.5f, mapZ + _ts * 0.5f) + heightOffset;
-                for (int k = 0; k < n; k++)
+                float open = OpenAt(px, pz) * CellOpen(x, z) * edge;
+                if (open < 0.05f) continue;
+                // реже только совсем у дерева / края, не везде
+                if (open < 0.85f && Hash01(x, z, ix, iz + 77) > open) continue;
+
+                float yBase = GroundY(px, pz) + heightOffset;
+                float h = stripHeight * Mathf.Lerp(0.7f, 1.25f, Hash01(x, z, ix, 21));
+                Vector3 c0 = WorldOf(px, 0f, pz);
+                var center = new Vector2(c0.x, c0.z);
+                int bunch = 6 + (int)(Hash01(x, z, ix, iz) * 3f);
+                for (int b = 0; b < bunch; b++)
                 {
-                    float hx = Hash01(x, z, k, 3);
-                    float hz = Hash01(x, z, k, 9);
-                    float h = stripHeight * Mathf.Lerp(0.85f, 1.1f, Hash01(x, z, k, 21));
-                    float px = mapX + hx * _ts;
-                    float pz = mapZ + hz * _ts;
-                    Vector3 c0 = WorldOf(px, 0f, pz);
-                    var center = new Vector2(c0.x, c0.z);
-                    int bunch = 6 + (int)(Hash01(x, z, k, 5) * 3f);
-                    for (int b = 0; b < bunch; b++)
-                    {
-                        float ang = Hash01(x, z, k, 30 + b) * 6.283185f;
-                        float rad = 0.08f + Hash01(x, z, k, 40 + b) * 0.24f;
-                        float ox = Mathf.Cos(ang) * rad;
-                        float oz = Mathf.Sin(ang) * rad;
-                        float bh = h * Mathf.Lerp(0.88f, 1.05f, Hash01(x, z, k, 50 + b));
-                        float tone = open * Mathf.Lerp(0.86f, 1.12f, Hash01(x, z, k, 60 + b));
-                        EmitStrip(px + ox, yBase, pz + oz, bh, tone, center);
-                    }
+                    float ang = Hash01(x, z, ix, 30 + b) * 6.283185f;
+                    float rad = 0.08f + Hash01(x, z, ix, 40 + b) * 0.24f;
+                    float ox = Mathf.Cos(ang) * rad;
+                    float oz = Mathf.Sin(ang) * rad;
+                    float bh = h * Mathf.Lerp(0.88f, 1.05f, Hash01(x, z, ix, 50 + b));
+                    float tone = open * Mathf.Lerp(0.86f, 1.12f, Hash01(x, z, ix, 60 + b));
+                    EmitStrip(px + ox, yBase, pz + oz, bh, tone, center);
                 }
             }
         }
@@ -529,8 +541,9 @@ public class GrassField : MonoBehaviour
             if (d2 < best) best = d2;
         }
         float dist = Mathf.Sqrt(best);
-        float inner = Mathf.Max(0.2f, trunkRadius);
-        float fade = Mathf.Max(0.2f, fadeMeters);
+        // мягкий спад: у корней почти нет, дальше гуще. Без жёсткого круга и без чёрного цвета.
+        float inner = 1.5f;
+        float fade = Mathf.Max(10f, fadeMeters);
         return Mathf.Clamp01((dist - inner) / fade);
     }
 
@@ -606,9 +619,9 @@ public class GrassField : MonoBehaviour
         _block.SetFloat("_BladeWidth", bladeWidth);
         _block.SetFloat("_ScreenPad", screenPad);
         _block.SetFloat("_Width", stripWidth);
-        _block.SetColor("_Color", new Color(0.28f, 0.42f, 0.18f, 1f));
-        _block.SetColor("_TipColor", new Color(0.22f, 0.42f, 0.16f, 1f));
-        _block.SetFloat("_Brightness", 0.62f);
+        _block.SetColor("_Color", new Color(0.42f, 0.46f, 0.28f, 1f));
+        _block.SetColor("_TipColor", new Color(0.34f, 0.40f, 0.22f, 1f));
+        _block.SetFloat("_Brightness", 0.78f);
         _block.SetFloat("_WindStrength", windStrength);
         _block.SetFloat("_WindSpeed", windSpeed);
         _block.SetFloat("_PushRadius", pushRadius);
@@ -629,6 +642,43 @@ public class GrassField : MonoBehaviour
         _block.SetFloat("_DrawRadius", Mathf.Max(drawRadius, 16f));
         _block.SetVectorArray("_PushStamps", _stamps);
         _block.SetVectorArray("_PushDirs", _dirs);
+    }
+
+    /// <summary>1 внутри зоны травы, мягкий спад к краю клетки, если сосед без травы. За границу не выходит.</summary>
+    private float EdgeSoft(int x, int z, float px, float pz)
+    {
+        if (!AcceptCell(x, z)) return 0f;
+        float fx = (px - (_origin.x + x * _ts)) / _ts;
+        float fz = (pz - (_origin.z + z * _ts)) / _ts;
+        fx = Mathf.Clamp01(fx);
+        fz = Mathf.Clamp01(fz);
+
+        bool nL = AcceptCell(x - 1, z);
+        bool nR = AcceptCell(x + 1, z);
+        bool nD = AcceptCell(x, z - 1);
+        bool nU = AcceptCell(x, z + 1);
+
+        float soft = 1f;
+        if (!nL && fx < 0.35f) soft = Mathf.Min(soft, fx / 0.35f);
+        if (!nR && fx > 0.65f) soft = Mathf.Min(soft, (1f - fx) / 0.35f);
+        if (!nD && fz < 0.35f) soft = Mathf.Min(soft, fz / 0.35f);
+        if (!nU && fz > 0.65f) soft = Mathf.Min(soft, (1f - fz) / 0.35f);
+        if (!nL && !nD && fx < 0.4f && fz < 0.4f) soft *= Mathf.Clamp01((fx + fz) * 1.4f);
+        if (!nR && !nD && fx > 0.6f && fz < 0.4f) soft *= Mathf.Clamp01((1f - fx + fz) * 1.4f);
+        if (!nL && !nU && fx < 0.4f && fz > 0.6f) soft *= Mathf.Clamp01((fx + 1f - fz) * 1.4f);
+        if (!nR && !nU && fx > 0.6f && fz > 0.6f) soft *= Mathf.Clamp01((1f - fx + 1f - fz) * 1.4f);
+        return soft;
+    }
+
+    /// <summary>d — расстояние от точки до края без травы (доля клетки), along — положение вдоль этого края.</summary>
+    private float Tear(float d, float along, int x, int z, int side, float cellK)
+    {
+        // край режется на 5 зубцов, у каждого своя глубина откуса
+        int seg = Mathf.Min(4, Mathf.FloorToInt(along * 5f));
+        float bite = Mathf.Min(0.6f, (0.06f + 0.4f * Hash01(x, z, 200 + side * 7, seg)) * cellK);
+        if (d < bite) return 0f;            // откушено: пусто
+        if (d < bite + 0.12f) return 0.35f; // рваная бахрома: редко
+        return 1f;
     }
 
     private bool AcceptCell(int x, int z)
@@ -711,6 +761,8 @@ public class GrassField : MonoBehaviour
             case NaturePlacement.Zone.Grove: return growInGrove ? densityGrove : 0f;
             case NaturePlacement.Zone.Forest: return growInForest ? densityForest : 0f;
             case NaturePlacement.Zone.Thicket: return growInThicket ? densityThicket : 0f;
+            case NaturePlacement.Zone.DarkForest:
+                return growInThicket || growInForest ? Mathf.Lerp(densityThicket, densityForest, 0.5f) : 0f;
             case NaturePlacement.Zone.Clearing: return growInClearing ? densityGrove : 0f;
             case NaturePlacement.Zone.ForestBorder:
                 return naturePlacement != null && naturePlacement.forest != null

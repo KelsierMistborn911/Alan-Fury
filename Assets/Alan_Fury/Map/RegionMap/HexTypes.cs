@@ -25,7 +25,7 @@ public class HexTypes : ScriptableObject
 [System.Serializable]
 public class HexTypeEntry
 {
-    [Tooltip("лес / роща / населенный пункт / чаща / поляна / ...")]
+    [Tooltip("лес / роща / населенный пункт / чаща / темный лес / поляна / ...")]
     public string kind = "лес";
     [Tooltip("Префаб гекса со скриптом HexContent.")]
     public GameObject hexPrefab;

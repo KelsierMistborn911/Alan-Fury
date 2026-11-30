@@ -122,8 +122,9 @@ public class LocationStream : MonoBehaviour, ICellGround
         else
         {
             RegionLayout.Build(seed);
-            CurrentHexQ = RegionLayout.Village.x * 3;
-            CurrentHexR = RegionLayout.Village.y * 3;
+            var startHex = RegionLayout.CenterSmall(RegionLayout.Village.x, RegionLayout.Village.y);
+            CurrentHexQ = startHex.x;
+            CurrentHexR = startHex.y;
             BuildRoadCache();
         }
 
@@ -561,14 +562,9 @@ public class LocationStream : MonoBehaviour, ICellGround
             return NaturePlacement.Zone.ForestBorder;
 
         var hex = WorldToHex(new Vector3(wx, 0f, wz));
-        var zone = RegionLayout.ZoneForTerrain(hex.x, hex.y);
-        // лес: вкрапления чащи
-        if (zone == NaturePlacement.Zone.Forest)
-        {
-            float n = Noise(wx, wz, 0.004f, 9f);
-            if (n > 0.72f) return NaturePlacement.Zone.Thicket;
-        }
-        return zone;
+        // Зона целиком от регионального гекса. Чаща — только на краевых гексах карты региона
+        // (RegionLayout.IsEdgeHex); шумовые вкрапления чащи в обычном лесу убраны.
+        return RegionLayout.ZoneForTerrain(hex.x, hex.y);
     }
 
     public float DensityAt(int x, int z)
@@ -623,7 +619,8 @@ public class LocationStream : MonoBehaviour, ICellGround
         Debug.Log($"[AF.Load] LocationStream.BuildRoadCache {count} клеток, окно {x1 - x0 + 1}×{z1 - z0 + 1}");
     }
 
-    public float roadHalfWidth = 18f;
+    [Tooltip("Полуширина дороги в метрах. Было 18 (полотно 36 м), стало вдвое тоньше.")]
+    public float roadHalfWidth = 9f;
 
     static float DistToPolyline(float wx, float wz, List<Vector3> line)
     {
@@ -719,7 +716,12 @@ public class LocationStream : MonoBehaviour, ICellGround
             for (int x = x0; x < x0 + cs; x++)
             {
                 if (!IsRoad(x, z)) continue;
-                float y = Height(x, z) + 0.08f;
+                // Высота из только что построенного меша чанка (после чистки мелких террас), не сырая Height():
+                // иначе полотно уходило под поднятые клетки.
+                float baseY = chunkBuilder != null && chunkBuilder.TryStreamCellHeight(x, z, out float meshH)
+                    ? meshH
+                    : Height(x, z);
+                float y = baseY + 0.08f;
                 float px = x * tileSize;
                 float pz = z * tileSize;
                 int b = verts.Count;
@@ -870,7 +872,7 @@ public class LocationStream : MonoBehaviour, ICellGround
         CurrentPoi = RegionLayout.KindAtTerrain(CurrentHexQ, CurrentHexR);
     }
 
-    Vector2Int WorldToHex(Vector3 world)
+    public Vector2Int WorldToHex(Vector3 world)
     {
         // обратное преобразование axial (pointy-top)
         float q = (Mathf.Sqrt(3f) / 3f * world.x - 1f / 3f * world.z) / hexSize;
@@ -997,9 +999,9 @@ public class LocationStream : MonoBehaviour, ICellGround
             UnityEditor.Handles.Label(c, $"{q},{rr}");
         }
 
-        DrawSiteLabel(new Vector2Int(RegionLayout.Village.x * 3, RegionLayout.Village.y * 3), "деревня", nameStyle);
-        DrawSiteLabel(new Vector2Int(RegionLayout.Temple.x * 3, RegionLayout.Temple.y * 3), "храм", nameStyle);
-        DrawSiteLabel(new Vector2Int(RegionLayout.Howling.x * 3, RegionLayout.Howling.y * 3), "Воющая пуща", nameStyle);
+        DrawSiteLabel(RegionLayout.CenterSmall(RegionLayout.Village.x, RegionLayout.Village.y), "деревня", nameStyle);
+        DrawSiteLabel(RegionLayout.CenterSmall(RegionLayout.Temple.x, RegionLayout.Temple.y), "храм", nameStyle);
+        DrawSiteLabel(RegionLayout.CenterSmall(RegionLayout.Howling.x, RegionLayout.Howling.y), "Воющая пуща", nameStyle);
     }
 
     void DrawSiteLabel(Vector2Int hex, string title, GUIStyle style)
@@ -1040,20 +1042,20 @@ public class LocationStream : MonoBehaviour, ICellGround
                 int rr = CurrentHexR + dr;
                 if ((Mathf.Abs(dq) + Mathf.Abs(dr) + Mathf.Abs(dq + dr)) / 2 > r) continue;
                 var zone = RegionLayout.ZoneForTerrain(q, rr);
-                Gizmos.color = ZoneColor(zone, RegionLayout.IsRoadHex(q, rr));
+                Gizmos.color = ZoneColor(zone);
                 var c = HexToWorld(q, rr);
                 c.y = HeightAtWorld(c.x, c.z) + 0.4f;
                 Gizmos.DrawCube(c, new Vector3(hexSize * 0.85f, 0.3f, hexSize * 0.85f));
             }
     }
 
-    static Color ZoneColor(NaturePlacement.Zone z, bool road)
+    static Color ZoneColor(NaturePlacement.Zone z)
     {
-        if (road) return new Color(0.45f, 0.36f, 0.22f, 0.45f);
         switch (z)
         {
             case NaturePlacement.Zone.Grove: return new Color(0.55f, 0.75f, 0.35f, 0.35f);
             case NaturePlacement.Zone.Thicket: return new Color(0.12f, 0.28f, 0.12f, 0.4f);
+            case NaturePlacement.Zone.DarkForest: return new Color(0.1f, 0.2f, 0.16f, 0.4f);
             case NaturePlacement.Zone.Clearing: return new Color(0.7f, 0.72f, 0.4f, 0.35f);
             default: return new Color(0.25f, 0.45f, 0.22f, 0.3f);
         }

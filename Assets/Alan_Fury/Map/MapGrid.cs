@@ -21,6 +21,7 @@ public class MapGrid : MonoBehaviour
         None = 0,
         Tree = 1 << 0,
         Road = 1 << 1,
+        TreeTrunk = 1 << 2, // center only; Tree still reserves the placement footprint
     }
 
     /// <summary>
@@ -56,6 +57,10 @@ public class MapGrid : MonoBehaviour
     [Header("Блокировка")]
     [Tooltip("Какие флаги считаются стеной для IsBlocked / CanPlace.")]
     public OccupancyFlags blockMask = OccupancyFlags.Tree;
+
+    [Header("Проходимость")]
+    [Tooltip("Множитель скорости на трудной клетке (cost > 1.01: корни, кусты).")]
+    [Range(0.1f, 1f)] public float difficultSpeedMult = 0.55f;
 
     [Header("Гизмо")]
     public bool drawGizmos = true;
@@ -273,6 +278,25 @@ public class MapGrid : MonoBehaviour
         _cost[Idx(cx, cz)] = Mathf.Max(0.01f, cost);
     }
 
+    /// <summary>Поднять cost клетки до значения (не понижает).</summary>
+    public void RaiseCost(int cx, int cz, float cost)
+    {
+        if (!_ready || cx < 0 || cz < 0 || cx >= _w || cz >= _d) return;
+        int i = Idx(cx, cz);
+        if (cost > _cost[i]) _cost[i] = cost;
+    }
+
+    /// <summary>Сбросить cost клеток в 1.</summary>
+    public void ResetCost(int cx, int cz, int sizeX, int sizeZ, bool anchorCenter = true)
+    {
+        if (!_ready) return;
+        GetBounds(cx, cz, sizeX, sizeZ, anchorCenter, out int x0, out int z0, out int x1, out int z1);
+
+        for (int x = Mathf.Max(0, x0); x <= Mathf.Min(_w - 1, x1); x++)
+            for (int z = Mathf.Max(0, z0); z <= Mathf.Min(_d - 1, z1); z++)
+                _cost[Idx(x, z)] = 1f;
+    }
+
     /// <summary>Записать укрытие на footprint. Слияние: Full побеждает; иначе max высоты.</summary>
     public void SetSightCover(int cx, int cz, int sizeX, int sizeZ,
         SightCoverMode mode, float coverHeight, bool anchorCenter = true)
@@ -329,6 +353,34 @@ public class MapGrid : MonoBehaviour
         return _cost[Idx(cx, cz)];
     }
 
+    /// <summary>Непроходима для ходьбы только клетка ствола. Вне окна/сетки — не блок.</summary>
+    public bool IsMoveBlocked(int cx, int cz)
+    {
+        if (!_ready || cx < 0 || cz < 0 || cx >= _w || cz >= _d) return false;
+        return (_flags[Idx(cx, cz)] & OccupancyFlags.TreeTrunk) != 0;
+    }
+
+    /// <summary>0 — ствол, difficultSpeedMult — трудная клетка (cost > 1.01), иначе 1.</summary>
+    public float GetMoveSpeedMult(int cx, int cz)
+    {
+        if (!_ready || cx < 0 || cz < 0 || cx >= _w || cz >= _d) return 1f;
+        int i = Idx(cx, cz);
+        if ((_flags[i] & OccupancyFlags.TreeTrunk) != 0) return 0f;
+        return _cost[i] > 1.01f ? difficultSpeedMult : 1f;
+    }
+
+    public bool IsMoveBlockedWorld(Vector3 world)
+    {
+        WorldToContainingCell(world, out int cx, out int cz);
+        return IsMoveBlocked(cx, cz);
+    }
+
+    public float GetMoveSpeedMultWorld(Vector3 world)
+    {
+        WorldToContainingCell(world, out int cx, out int cz);
+        return GetMoveSpeedMult(cx, cz);
+    }
+
     public OccupancyFlags GetFlags(int cx, int cz)
     {
         if (!_ready || cx < 0 || cz < 0 || cx >= _w || cz >= _d) return OccupancyFlags.None;
@@ -367,100 +419,44 @@ public class MapGrid : MonoBehaviour
         return false;
     }
 
-    /// <summary>Маркер укрытия; пустой Tree на клетке = Full.</summary>
+    /// <summary>Explicit cover; only the trunk center falls back to Full, not the spacing footprint.</summary>
     public void GetEffectiveSightCover(int cx, int cz, out SightCoverMode mode, out float height)
     {
         mode = GetSightCoverMode(cx, cz);
         height = GetCoverHeight(cx, cz);
         if (mode != SightCoverMode.None) return;
-        if (HasFlag(cx, cz, OccupancyFlags.Tree))
+        if (HasFlag(cx, cz, OccupancyFlags.TreeTrunk))
         {
             mode = SightCoverMode.Full;
             height = 0f;
         }
     }
 
-    /// <summary>
-    /// Луч глаз→цель по клеткам. Full глушит дальше, MaxHeight — если луч ниже кроны.
-    /// Толщина: сосед-крест тоже копит укрытие. Сетка не готова → видимо.
-    /// </summary>
+    /// <summary>Height-aware LOS on the existing grid. Only cells crossed by the ray block it.
+    /// The trunk surface itself is visible, but nothing behind Full cover is visible.
+    /// Low cover also tests the target cell (a low target can hide in the roots).</summary>
     public bool HasSightLos(Vector3 eye, Vector3 target)
     {
         if (!_ready) return true;
-
-        WorldToCell(eye, out int x0, out int z0);
-        WorldToCell(target, out int x1, out int z1);
-        if (x0 == x1 && z0 == z1) return true;
+        WorldToContainingCell(eye, out int x0, out int z0);
+        WorldToContainingCell(target, out int x1, out int z1);
         if (!InBounds(x0, z0) || !InBounds(x1, z1)) return true;
-
+        if (x0 == x1 && z0 == z1) return true;
         SupercoverLine(x0, z0, x1, z1, _losBuf);
-        if (_losBuf.Count == 0) return false;
-
-        Vector3 startFlat = CellCenterWorld(x0, z0);
-        startFlat.y = 0f;
-        Vector3 endFlat = CellCenterWorld(x1, z1);
-        endFlat.y = 0f;
-        float total = Vector3.Distance(startFlat, endFlat);
-        if (total < 0.0001f) total = 0.0001f;
-
-        float occH = 0f;
-        bool occFull = false;
-        bool targetVisible = false;
-
-        for (int i = 0; i < _losBuf.Count; i++)
+        Vector3 delta = target - eye;
+        float flatLength2 = delta.x * delta.x + delta.z * delta.z;
+        for (int i = 1; i < _losBuf.Count; i++)
         {
             var c = _losBuf[i];
-            bool visible = EvaluateLosCell(c, i == 0, target.y, eye, startFlat, total, ref occH, ref occFull);
-            if (c.x == x1 && c.y == z1)
-                targetVisible = visible;
-            if (!visible) continue;
-
-            AccumulateNeighborCover(c.x - 1, c.y, ref occH, ref occFull);
-            AccumulateNeighborCover(c.x + 1, c.y, ref occH, ref occFull);
-            AccumulateNeighborCover(c.x, c.y - 1, ref occH, ref occFull);
-            AccumulateNeighborCover(c.x, c.y + 1, ref occH, ref occFull);
+            GetEffectiveSightCover(c.x, c.y, out var mode, out float height);
+            if (mode == SightCoverMode.None) continue;
+            bool isTarget = c.x == x1 && c.y == z1;
+            if (mode == SightCoverMode.Full) return isTarget;
+            Vector3 center = CellCenterWorld(c.x, c.y);
+            float t = isTarget ? 1f : Mathf.Clamp01(((center.x - eye.x) * delta.x
+                + (center.z - eye.z) * delta.z) / Mathf.Max(0.0001f, flatLength2));
+            if (Mathf.Lerp(eye.y, target.y, t) - center.y <= height) return false;
         }
-
-        return targetVisible;
-    }
-
-    void AccumulateNeighborCover(int nx, int nz, ref float occH, ref bool occFull)
-    {
-        if (occFull || !InBounds(nx, nz)) return;
-        GetEffectiveSightCover(nx, nz, out var mode, out float coverH);
-        if (mode == SightCoverMode.Full)
-            occFull = true;
-        else if (mode == SightCoverMode.MaxHeight)
-            occH = Mathf.Max(occH, coverH);
-    }
-
-    bool EvaluateLosCell(Vector2Int c, bool alwaysVisible, float targetWorldY,
-        Vector3 eye, Vector3 startFlat, float total, ref float occH, ref bool occFull)
-    {
-        bool visible;
-        if (alwaysVisible)
-            visible = true;
-        else if (occFull)
-            visible = false;
-        else if (occH > 0f)
-        {
-            Vector3 cc = CellCenterWorld(c.x, c.y);
-            Vector3 flat = cc;
-            flat.y = 0f;
-            float t = Vector3.Distance(startFlat, flat) / total;
-            float rayY = Mathf.Lerp(eye.y, targetWorldY, t);
-            visible = (rayY - cc.y) > occH;
-        }
-        else
-            visible = true;
-
-        if (!visible) return false;
-
-        GetEffectiveSightCover(c.x, c.y, out var mode, out float coverH);
-        if (mode == SightCoverMode.Full)
-            occFull = true;
-        else if (mode == SightCoverMode.MaxHeight)
-            occH = Mathf.Max(occH, coverH);
         return true;
     }
 
@@ -482,6 +478,8 @@ public class MapGrid : MonoBehaviour
             int decision = (1 + 2 * ix) * nz - (1 + 2 * iz) * nx;
             if (decision == 0)
             {
+                dst.Add(new Vector2Int(x + sx, z));
+                dst.Add(new Vector2Int(x, z + sz));
                 x += sx;
                 z += sz;
                 ix++;
@@ -523,6 +521,15 @@ public class MapGrid : MonoBehaviour
         if (!_ready) { cx = cz = 0; return; }
         cx = Mathf.Clamp(Mathf.FloorToInt((world.x - _origin.x) / _ts + 0.5f), 0, _w - 1);
         cz = Mathf.Clamp(Mathf.FloorToInt((world.z - _origin.z) / _ts + 0.5f), 0, _d - 1);
+    }
+
+    /// <summary>Containing tile (placement anchors are at index + 0.5). No clamping:
+    /// unloading an off-window tree must not erase a tree on the window boundary.</summary>
+    public void WorldToContainingCell(Vector3 world, out int cx, out int cz)
+    {
+        if (!_ready) { cx = cz = -1; return; }
+        cx = Mathf.FloorToInt((world.x - _origin.x) / _ts);
+        cz = Mathf.FloorToInt((world.z - _origin.z) / _ts);
     }
 
     /// <summary>Мировая точка клетки (как Pathfinder: origin + index * tileSize, y = высота).</summary>

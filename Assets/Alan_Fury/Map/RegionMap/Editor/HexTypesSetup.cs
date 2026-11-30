@@ -6,73 +6,148 @@ using UnityEngine;
 
 /// <summary>
 /// Alan Fury → Create Hex Types.
-/// Создаёт HexTypes.asset и папку Prefabs с гексом каждого типа.
-/// На гексе HexContent со списками. Туда вешаются деревья, дома, спрайты.
+/// Создаёт HexTypes.asset (в папке Resources — карта находит его сама, без ссылки в сцене)
+/// и папку Prefabs с гексом каждого типа. На гексе HexContent со списками объектов.
+/// Деревья — схематичные ёлки (ствол-цилиндр + крона из трёх конусов, меш сохраняется .asset).
+/// Если HexTypes.asset нет, он создаётся сам один раз после загрузки редактора.
 /// </summary>
+[InitializeOnLoad]
 public static class HexTypesSetup
 {
     const string Root = "Assets/Alan_Fury/Map/HexTypes";
+    public const string AssetPath = Root + "/Resources/HexTypes.asset";
+    // Материал карты (hexMaterial в RegionMap.unity, шейдер ProPixelizer) — шаблон для материалов ёлок и домов.
+    const string TemplateMatPath = "Assets/Alan_Fury/Materials/AKER/AKER1.mat";
+    const string AutoKey = "AlanFury.HexTypes.AutoChecked";
+
+    static HexTypesSetup()
+    {
+        EditorApplication.delayCall += AutoCreateIfMissing;
+    }
+
+    static void AutoCreateIfMissing()
+    {
+        if (SessionState.GetBool(AutoKey, false)) return;
+        if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+        if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+        {
+            EditorApplication.delayCall += AutoCreateIfMissing;
+            return;
+        }
+        SessionState.SetBool(AutoKey, true);
+        if (AssetDatabase.LoadAssetAtPath<HexTypes>(AssetPath) != null) return;
+        try
+        {
+            Build(false);
+            Debug.Log("HexTypes: файла не было — создан автоматически: " + AssetPath);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogException(e);
+        }
+    }
 
     [MenuItem("Alan Fury/Create Hex Types")]
     public static void Create()
+    {
+        Build(true);
+    }
+
+    static void Build(bool interactive)
     {
         Ensure("Assets/Alan_Fury");
         Ensure("Assets/Alan_Fury/Map");
         Ensure(Root);
         Ensure(Root + "/Prefabs");
+        Ensure(Root + "/Prefabs/Fir");
+        Ensure(Root + "/Materials");
+        Ensure(Root + "/Resources");
 
-        var forestTree = MakeTree(Root + "/Prefabs/Forest/Tree.prefab", 1.1f, new Color(0.22f, 0.42f, 0.2f));
-        var groveTree = MakeTree(Root + "/Prefabs/Grove/Tree.prefab", 0.75f, new Color(0.45f, 0.62f, 0.28f));
-        var house = MakeHouse(Root + "/Prefabs/Settlement/House.prefab");
+        // Материалы — отдельными .mat (материалы «в памяти» в префаб не сохраняются).
+        var trunkMat = MakeMat(Root + "/Materials/FirTrunk.mat", new Color(0.35f, 0.24f, 0.14f));
+        var darkMat = MakeMat(Root + "/Materials/FirNeedlesDark.mat", new Color(0.12f, 0.26f, 0.14f));
+        var forestMat = MakeMat(Root + "/Materials/FirNeedles.mat", new Color(0.18f, 0.36f, 0.17f));
+        var groveMat = MakeMat(Root + "/Materials/FirNeedlesLight.mat", new Color(0.3f, 0.5f, 0.22f));
+        var wallMat = MakeMat(Root + "/Materials/HouseWall.mat", new Color(0.72f, 0.58f, 0.4f));
+        var roofMat = MakeMat(Root + "/Materials/HouseRoof.mat", new Color(0.45f, 0.22f, 0.16f));
 
-        var forest = MakeHex("Forest", "лес", new Color(0.28f, 0.48f, 0.26f), new[]
+        // Крона ёлки: один меш на все ёлки, сохраняется .asset рядом с префабами.
+        var crown = SaveMesh(Root + "/Prefabs/Fir/FirCrown.asset", FirCrownMesh());
+
+        var firDark = MakeFir(Root + "/Prefabs/Fir/Fir_Dark.prefab", 0.8f, crown, darkMat, trunkMat);
+        var firForest = MakeFir(Root + "/Prefabs/Fir/Fir_Forest.prefab", 0.68f, crown, forestMat, trunkMat);
+        var firGrove = MakeFir(Root + "/Prefabs/Fir/Fir_Grove.prefab", 0.55f, crown, groveMat, trunkMat);
+        var house = MakeHouse(Root + "/Prefabs/Settlement/House.prefab", wallMat, roofMat);
+
+        // Количество ёлок на гекс: чаща / тёмный лес ≈10, лес 4–6, роща 1–3.
+        // Поляна, храм, погост, болото — без записи в типах → на гексе ничего.
+        // Разброс — до 0.68 радиуса гекса (семёрка малых призм), отступ от дороги и маркера — в RegionHexMap.
+        var thicket = MakeHex("Thicket", "чаща", 0.12f, new[]
         {
-            Place("деревья", forestTree, null, 8, 14, 0.85f, 1.2f, 0.05f, 0.92f),
+            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.04f, 0.68f)
+        });
+        var darkForest = MakeHex("DarkForest", "темный лес", 0.12f, new[]
+        {
+            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.04f, 0.68f)
+        });
+        // Воющая пуща — единственный гекс «темного леса» (тип гекса = название места). Центр с маркером свободен.
+        var howling = MakeHex("Howling", "Воющая пуща", 0.12f, new[]
+        {
+            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.2f, 0.68f)
+        });
+        var forest = MakeHex("Forest", "лес", 0.14f, new[]
+        {
+            Place("ёлки", firForest, null, 4, 6, 0.85f, 1.15f, 0.05f, 0.65f),
             Place("трава", null, null, 6, 12, 0.7f, 1.1f, 0f, 1f, flat: true)
         });
-        var grove = MakeHex("Grove", "роща", new Color(0.55f, 0.72f, 0.38f), new[]
+        var grove = MakeHex("Grove", "роща", 0.18f, new[]
         {
-            Place("деревья", groveTree, null, 3, 6, 0.8f, 1.1f, 0.08f, 0.9f),
+            Place("ёлки", firGrove, null, 1, 3, 0.85f, 1.1f, 0.08f, 0.62f),
             Place("трава", null, null, 4, 8, 0.7f, 1f, 0f, 1f, flat: true)
         });
-        var town = MakeHex("Settlement", "населенный пункт", new Color(0.75f, 0.62f, 0.35f), new[]
+        var town = MakeHex("Settlement", "населенный пункт", 0.12f, new[]
         {
             Place("дома", house, null, 5, 7, 0.9f, 1.15f, 0.12f, 0.72f),
             Place("лужа", null, null, 1, 2, 0.8f, 1.2f, 0.15f, 0.8f, flat: true)
         });
 
-        var assetPath = Root + "/HexTypes.asset";
-        var asset = AssetDatabase.LoadAssetAtPath<HexTypes>(assetPath);
+        var asset = AssetDatabase.LoadAssetAtPath<HexTypes>(AssetPath);
         if (asset == null)
         {
             asset = ScriptableObject.CreateInstance<HexTypes>();
-            AssetDatabase.CreateAsset(asset, assetPath);
+            AssetDatabase.CreateAsset(asset, AssetPath);
         }
         asset.types = new List<HexTypeEntry>
         {
+            Entry("чаща", thicket),
+            Entry("темный лес", darkForest),
+            Entry("Воющая пуща", howling),
             Entry("лес", forest),
             Entry("роща", grove),
             Entry("населенный пункт", town)
         };
         EditorUtility.SetDirty(asset);
+        AssetDatabase.SaveAssets();
+        AssetDatabase.Refresh();
 
+        if (!interactive) return;
+
+        // Только по команде меню: ссылка в открытой сцене (не обязательна — карта найдёт файл в Resources).
         var map = Object.FindObjectOfType<RegionHexMap>();
         if (map != null)
         {
             map.hexTypesAsset = asset;
             EditorUtility.SetDirty(map);
         }
-
-        AssetDatabase.SaveAssets();
-        AssetDatabase.Refresh();
         EditorUtility.FocusProjectWindow();
         Selection.activeObject = asset;
-        Debug.Log("HexTypes: " + assetPath + " + Prefabs/Forest, Grove, Settlement");
+        Debug.Log("HexTypes: " + AssetPath + " + Prefabs/Fir, Thicket, DarkForest, Howling, Forest, Grove, Settlement");
     }
 
     static HexTypeEntry Entry(string kind, GameObject prefab)
     {
-        return new HexTypeEntry { kind = kind, hexPrefab = prefab, hideBase = true };
+        // Призмы гекса рисует RegionHexMap (малые гексы), у префабов своей призмы нет.
+        return new HexTypeEntry { kind = kind, hexPrefab = prefab, hideBase = false };
     }
 
     static HexPlace Place(string label, GameObject prefab, Sprite sprite,
@@ -93,21 +168,15 @@ public static class HexTypesSetup
         };
     }
 
-    static GameObject MakeHex(string folder, string kind, Color color, HexPlace[] places)
+    static GameObject MakeHex(string folder, string kind, float minSpacing, HexPlace[] places)
     {
         string dir = Root + "/Prefabs/" + folder;
         Ensure(dir);
         var root = new GameObject("Hex_" + folder);
         var content = root.AddComponent<HexContent>();
         content.kind = kind;
+        content.minSpacing = minSpacing;
         content.places = new List<HexPlace>(places);
-
-        var baseGo = new GameObject("Base");
-        baseGo.transform.SetParent(root.transform, false);
-        var mf = baseGo.AddComponent<MeshFilter>();
-        mf.sharedMesh = HexMesh.Prism(1f, 1f);
-        var mr = baseGo.AddComponent<MeshRenderer>();
-        mr.sharedMaterial = MakeMat(color);
 
         string path = dir + "/Hex_" + folder + ".prefab";
         var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
@@ -115,32 +184,99 @@ public static class HexTypesSetup
         return prefab;
     }
 
-    static GameObject MakeTree(string path, float scale, Color crown)
+    /// <summary>Ёлка высотой height: ствол (цилиндр) + крона (меш из трёх конусов, высота 1 → масштаб).</summary>
+    static GameObject MakeFir(string path, float height, Mesh crownMesh, Material needles, Material trunkMat)
     {
         Ensure(Path.GetDirectoryName(path).Replace('\\', '/'));
-        var root = new GameObject("Tree");
+        var root = new GameObject("Fir");
+
+        float trunkH = height * 0.22f;
         var trunk = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
         trunk.name = "Trunk";
         trunk.transform.SetParent(root.transform, false);
-        trunk.transform.localScale = new Vector3(0.08f, 0.22f, 0.08f) * scale;
-        trunk.transform.localPosition = new Vector3(0f, 0.22f * scale, 0f);
-        trunk.GetComponent<MeshRenderer>().sharedMaterial = MakeMat(new Color(0.35f, 0.24f, 0.14f));
+        // Цилиндр Unity высотой 2 → scale.y = половина высоты.
+        trunk.transform.localScale = new Vector3(height * 0.09f, trunkH * 0.5f, height * 0.09f);
+        trunk.transform.localPosition = new Vector3(0f, trunkH * 0.5f, 0f);
+        trunk.GetComponent<MeshRenderer>().sharedMaterial = trunkMat;
         Object.DestroyImmediate(trunk.GetComponent<Collider>());
 
-        var top = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-        top.name = "Crown";
-        top.transform.SetParent(root.transform, false);
-        top.transform.localScale = new Vector3(0.38f, 0.28f, 0.38f) * scale;
-        top.transform.localPosition = new Vector3(0f, 0.48f * scale, 0f);
-        top.GetComponent<MeshRenderer>().sharedMaterial = MakeMat(crown);
-        Object.DestroyImmediate(top.GetComponent<Collider>());
+        float crownBase = trunkH * 0.6f;
+        float crownH = height - crownBase;
+        var crown = new GameObject("Crown");
+        crown.transform.SetParent(root.transform, false);
+        crown.transform.localPosition = new Vector3(0f, crownBase, 0f);
+        crown.transform.localScale = Vector3.one * crownH;
+        crown.AddComponent<MeshFilter>().sharedMesh = crownMesh;
+        crown.AddComponent<MeshRenderer>().sharedMaterial = needles;
 
         var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
         Object.DestroyImmediate(root);
         return prefab;
     }
 
-    static GameObject MakeHouse(string path)
+    /// <summary>Крона: три восьмигранных конуса друг над другом, высота 1, плоские грани (схематично).</summary>
+    static Mesh FirCrownMesh()
+    {
+        const int sides = 8;
+        // base y, apex y, radius
+        float[,] tiers =
+        {
+            { 0.00f, 0.55f, 0.36f },
+            { 0.28f, 0.80f, 0.28f },
+            { 0.52f, 1.00f, 0.19f }
+        };
+        var verts = new List<Vector3>();
+        var tris = new List<int>();
+        for (int t = 0; t < tiers.GetLength(0); t++)
+        {
+            float by = tiers[t, 0], ay = tiers[t, 1], rad = tiers[t, 2];
+            var apex = new Vector3(0f, ay, 0f);
+            var center = new Vector3(0f, by, 0f);
+            for (int i = 0; i < sides; i++)
+            {
+                float a0 = i * Mathf.PI * 2f / sides;
+                float a1 = (i + 1) * Mathf.PI * 2f / sides;
+                var p0 = new Vector3(Mathf.Cos(a0) * rad, by, Mathf.Sin(a0) * rad);
+                var p1 = new Vector3(Mathf.Cos(a1) * rad, by, Mathf.Sin(a1) * rad);
+                // Бок (наружу): apex, p1, p0
+                int v = verts.Count;
+                verts.Add(apex); verts.Add(p1); verts.Add(p0);
+                tris.Add(v); tris.Add(v + 1); tris.Add(v + 2);
+                // Низ яруса (вниз): center, p0, p1
+                v = verts.Count;
+                verts.Add(center); verts.Add(p0); verts.Add(p1);
+                tris.Add(v); tris.Add(v + 1); tris.Add(v + 2);
+            }
+        }
+        var mesh = new Mesh { name = "FirCrown" };
+        mesh.SetVertices(verts);
+        mesh.SetTriangles(tris, 0);
+        mesh.RecalculateNormals();
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    static Mesh SaveMesh(string path, Mesh mesh)
+    {
+        Ensure(Path.GetDirectoryName(path).Replace('\\', '/'));
+        var existing = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+        if (existing != null)
+        {
+            existing.Clear();
+            existing.name = mesh.name;
+            existing.vertices = mesh.vertices;
+            existing.triangles = mesh.triangles;
+            existing.normals = mesh.normals;
+            existing.RecalculateBounds();
+            Object.DestroyImmediate(mesh);
+            EditorUtility.SetDirty(existing);
+            return existing;
+        }
+        AssetDatabase.CreateAsset(mesh, path);
+        return mesh;
+    }
+
+    static GameObject MakeHouse(string path, Material wallMat, Material roofMat)
     {
         Ensure(Path.GetDirectoryName(path).Replace('\\', '/'));
         var root = new GameObject("House");
@@ -149,7 +285,7 @@ public static class HexTypesSetup
         body.transform.SetParent(root.transform, false);
         body.transform.localScale = new Vector3(0.28f, 0.22f, 0.28f);
         body.transform.localPosition = new Vector3(0f, 0.11f, 0f);
-        body.GetComponent<MeshRenderer>().sharedMaterial = MakeMat(new Color(0.72f, 0.58f, 0.4f));
+        body.GetComponent<MeshRenderer>().sharedMaterial = wallMat;
         Object.DestroyImmediate(body.GetComponent<Collider>());
 
         var roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -157,7 +293,7 @@ public static class HexTypesSetup
         roof.transform.SetParent(root.transform, false);
         roof.transform.localScale = new Vector3(0.34f, 0.1f, 0.34f);
         roof.transform.localPosition = new Vector3(0f, 0.27f, 0f);
-        roof.GetComponent<MeshRenderer>().sharedMaterial = MakeMat(new Color(0.45f, 0.22f, 0.16f));
+        roof.GetComponent<MeshRenderer>().sharedMaterial = roofMat;
         Object.DestroyImmediate(roof.GetComponent<Collider>());
 
         var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
@@ -165,12 +301,29 @@ public static class HexTypesSetup
         return prefab;
     }
 
-    static Material MakeMat(Color color)
+    /// <summary>Материал-ассет: копия материала карты (ProPixelizer), иначе URP/Lit, иначе Standard.</summary>
+    static Material MakeMat(string path, Color color)
     {
-        var shader = Shader.Find("Universal Render Pipeline/Lit");
-        if (shader == null) shader = Shader.Find("Standard");
-        var mat = new Material(shader);
-        mat.color = color;
+        var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+        bool isNew = mat == null;
+        if (isNew)
+        {
+            var template = AssetDatabase.LoadAssetAtPath<Material>(TemplateMatPath);
+            if (template != null)
+                mat = new Material(template);
+            else
+            {
+                var shader = Shader.Find("Universal Render Pipeline/Lit");
+                if (shader == null) shader = Shader.Find("Standard");
+                mat = new Material(shader);
+            }
+        }
+        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+        if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+        // Свой ID обводки ProPixelizer — контур ёлок/домов отделяется от гекса.
+        if (mat.HasProperty("_ID")) mat.SetFloat("_ID", 2f);
+        if (isNew) AssetDatabase.CreateAsset(mat, path);
+        else EditorUtility.SetDirty(mat);
         return mat;
     }
 

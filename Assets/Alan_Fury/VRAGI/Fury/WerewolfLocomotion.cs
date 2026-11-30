@@ -181,6 +181,31 @@ public class WerewolfLocomotion : MonoBehaviour
     private Vector3 _moveTarget;
     private float _moveSpeed;
 
+    // Смерть: после StopForDeath() новые MoveTo/Leap игнорируются, скорость нулевая.
+    // Сама локомоция и CharacterController остаются включёнными — гравитация держит тело на земле.
+    // Флаг ставит только обработчик смерти обычного волка; у альфы (бегство-исчезновение) он не ставится.
+    private bool _deadStop;
+    public bool IsDeadStopped => _deadStop;
+
+    /// <summary>Полная остановка мёртвого тела: сброс скорости/шага/прыжка, запрет новых приказов, анимация бега выключена.</summary>
+    public void StopForDeath()
+    {
+        _deadStop = true;
+        _moveFrame = -1;
+        _moveSpeed = 0f;
+        _horizVel = Vector3.zero;
+        _stepImpulse = 0f;
+        _leaping = false;
+        _step.Cancel();
+        CurrentGait = 0;
+        if (animator != null)
+        {
+            SetBoolIf("Run", false);
+            SetFloatIf("Speed", 0f);
+            SetIntIf("Gait", 0);
+        }
+    }
+
     // стойка
     private Stance _stance = Stance.Quad;
     private float _stanceTimer;          // >0 — идёт переход, движение и атаки запрещены
@@ -239,6 +264,7 @@ public class WerewolfLocomotion : MonoBehaviour
     /// <summary>Двигаться к цели с заданной скоростью. true, когда дошли.</summary>
     public bool MoveTo(Vector3 target, float speed, float dt)
     {
+        if (_deadStop) return false;
         _moveFrame = Time.frameCount;
         _moveTarget = target;
         _moveSpeed = speed;
@@ -248,6 +274,7 @@ public class WerewolfLocomotion : MonoBehaviour
     /// <summary>Одиночный бросок точно в точку (прыжок-наскок в бою).</summary>
     public void Leap(Vector3 target, float height)
     {
+        if (_deadStop) return;
         if (_leaping || _vaulting || !_cc.isGrounded) return;
         Vector3 to = target - transform.position; to.y = 0f;
         float dist = to.magnitude;
@@ -386,6 +413,11 @@ public class WerewolfLocomotion : MonoBehaviour
 
     void LateUpdate()
     {
+        // Abstract / disabled CC: distant wolves skip CharacterController physics.
+        var duty = GetComponent<WolfDuty>();
+        if (duty != null && !duty.live) return;
+        if (_cc == null || !_cc.enabled) return;
+
         if (!_placed) { if (TryPlaceOnGround()) _placed = true; return; }
 
         float dt = Time.deltaTime;
@@ -402,7 +434,7 @@ public class WerewolfLocomotion : MonoBehaviour
 
         SyncPlayerCollision();
 
-        bool active = _moveFrame == Time.frameCount && _stanceTimer <= 0f && !IsClinging;
+        bool active = !_deadStop && _moveFrame == Time.frameCount && _stanceTimer <= 0f && !IsClinging;
         Vector3 pos = transform.position;
 
         if (IsClinging && _clingPartner != null)
@@ -523,8 +555,8 @@ public class WerewolfLocomotion : MonoBehaviour
 
             // Старые параметры пишем как раньше — контроллер продолжит работать на них,
             // пока переходы не перевешены на Stance/Gait.
-            SetBoolIf("Run", !_leaping && speedNow > 0.1f);
-            SetFloatIf("Speed", speedNow);
+            SetBoolIf("Run", !_deadStop && !_leaping && speedNow > 0.1f);
+            SetFloatIf("Speed", _deadStop ? 0f : speedNow);
         }
     }
 
@@ -579,6 +611,9 @@ public class WerewolfLocomotion : MonoBehaviour
         if (boundary != null && boundary.IsReady)
             horiz = boundary.Constrain(transform.position, horiz);
 
+        var duty = GetComponent<WolfDuty>();
+        if (duty != null && !duty.live) return;
+        if (_cc == null || !_cc.enabled) return;
         _cc.Move(horiz + Vector3.up * (vUp * dt));
 
         if (_vaultTimer <= 0f)
@@ -639,7 +674,10 @@ public class WerewolfLocomotion : MonoBehaviour
         Vector3 horiz = dir * (err * 8f * dt);
         if (boundary != null && boundary.IsReady)
             horiz = boundary.Constrain(transform.position, horiz);
-        if (_cc != null) _cc.Move(horiz);
+        var duty = GetComponent<WolfDuty>();
+        if (duty != null && !duty.live) return;
+        if (_cc == null || !_cc.enabled) return;
+        _cc.Move(horiz);
         FaceTowards(_clingPartner.position, dt);
         _horizVel = Vector3.zero;
     }

@@ -53,6 +53,10 @@ public class Inventory : MonoBehaviour
     [Header("Стартовые расходники")]
     public bool grantPackHorn = true;
 
+    [Header("Факел")]
+    [Tooltip("Положить факел в сумку на старте. Не надевается сам.")]
+    public bool grantTorch = true;
+
     public List<Slot> Slots { get; private set; } = new List<Slot>();
 
     public ItemData EquippedRight { get; private set; }
@@ -78,6 +82,10 @@ public class Inventory : MonoBehaviour
             RangedKit.Grant(this, startingArrows, startingBolts);
         if (grantPackHorn)
             PackHorn.Grant(this);
+        if (grantTorch)
+            TorchKit.Grant(this);
+        if (GetComponent<TorchHand>() == null)
+            gameObject.AddComponent<TorchHand>();
         BindLoadoutItems();
     }
 
@@ -204,7 +212,8 @@ public class Inventory : MonoBehaviour
 
     // ==================== Экипировка ====================
 
-    public bool Equip(int index)
+    /// <param name="forceLeft">null — рука по типу (щит/факел — левая), true/false — левая/правая.</param>
+    public bool Equip(int index, bool? forceLeft = null)
     {
         if (index < 0 || index >= Slots.Count) return false;
         var slot = Slots[index];
@@ -215,7 +224,9 @@ public class Inventory : MonoBehaviour
         var taken = slot.item;
         var weapon = taken.weapon;
         bool twoHand = weapon.OccupiesBothHands;
-        bool toLeft = !twoHand && weapon.type == WeaponData.WeaponType.Shield;
+        bool defaultLeft = weapon.type == WeaponData.WeaponType.Shield
+            || weapon.type == WeaponData.WeaponType.Torch;
+        bool toLeft = !twoHand && (forceLeft ?? defaultLeft);
 
         slot.count -= 1;
         if (slot.count <= 0) slot.Clear();

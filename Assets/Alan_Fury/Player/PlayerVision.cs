@@ -96,8 +96,8 @@ public class PlayerVision : MonoBehaviour
         if (!InShape(worldPos)) return false;
         if (mapGrid == null || !mapGrid.IsReady) return true;
 
-        mapGrid.WorldToCell(OriginTransform.position, out int pcx, out int pcz);
-        mapGrid.WorldToCell(worldPos, out int tcx, out int tcz);
+        mapGrid.WorldToContainingCell(OriginTransform.position, out int pcx, out int pcz);
+        mapGrid.WorldToContainingCell(worldPos, out int tcx, out int tcz);
         if (pcx == tcx && pcz == tcz) return true;
         return mapGrid.HasSightLos(EyePosition, worldPos);
     }
@@ -114,7 +114,7 @@ public class PlayerVision : MonoBehaviour
         Vector3 center = mapGrid.CellCenterWorld(cx, cz);
         if (!InShape(center)) return false;
 
-        mapGrid.WorldToCell(OriginTransform.position, out int pcx, out int pcz);
+        mapGrid.WorldToContainingCell(OriginTransform.position, out int pcx, out int pcz);
         if (pcx == cx && pcz == cz) return true;
         return mapGrid.HasSightLos(EyePosition, center);
     }
@@ -166,39 +166,14 @@ public class PlayerVision : MonoBehaviour
         outList.Clear();
         if (mapGrid == null || !mapGrid.IsReady) return;
 
-        mapGrid.WorldToCell(OriginTransform.position, out int pcx, out int pcz);
         CollectShapeCells(_shapeBuffer);
-        if (_shapeBuffer.Count == 0) return;
-
-        CollectEdgeCells(_shapeBuffer, _edgeBuffer);
         _visibleSet.Clear();
-        _visitedSet.Clear();
-
-        if (_edgeBuffer.Count == 0)
+        foreach (var c in _shapeBuffer)
         {
-            _visibleSet.Add(new Vector2Int(pcx, pcz));
-        }
-        else
-        {
-            for (int i = 0; i < _edgeBuffer.Count; i++)
-            {
-                var e = _edgeBuffer[i];
-                Vector3 end = mapGrid.CellCenterWorld(e.x, e.y);
-                WalkRay(pcx, pcz, e.x, e.y, end.y, mark: true);
-            }
-        }
-
-        for (int i = 0; i < _shapeBuffer.Count; i++)
-        {
-            var c = _shapeBuffer[i];
-            if (_visitedSet.Contains(c)) continue;
-            Vector3 end = mapGrid.CellCenterWorld(c.x, c.y);
-            if (mapGrid.HasSightLos(EyePosition, end))
-                _visibleSet.Add(c);
-        }
-
-        foreach (var c in _visibleSet)
+            if (!mapGrid.HasSightLos(EyePosition, mapGrid.CellCenterWorld(c.x, c.y))) continue;
+            _visibleSet.Add(c);
             outList.Add(c);
+        }
     }
 
     public bool InShape(Vector3 worldPos) => InShapeExpanded(worldPos, 0);
@@ -312,7 +287,7 @@ public class PlayerVision : MonoBehaviour
         _shapeSet.Clear();
         if (mapGrid == null || !mapGrid.IsReady) return;
 
-        mapGrid.WorldToCell(OriginTransform.position, out int pcx, out int pcz);
+        mapGrid.WorldToContainingCell(OriginTransform.position, out int pcx, out int pcz);
         int span = Mathf.Max(Mathf.Max(1, sideCells), RadiusCells + OffsetCells) + 2;
         int w = mapGrid.Width;
         int d = mapGrid.Depth;
@@ -372,124 +347,6 @@ public class PlayerVision : MonoBehaviour
         return mapGrid.HasSightLos(EyePosition, end);
     }
 
-    private bool WalkRay(int x0, int z0, int x1, int z1, float targetWorldY, bool mark)
-    {
-        Supercover(x0, z0, x1, z1, _rayBuffer);
-        if (_rayBuffer.Count == 0) return false;
-
-        Vector3 eye = EyePosition;
-        Vector3 startFlat = mapGrid.CellCenterWorld(x0, z0);
-        startFlat.y = 0f;
-        float total = Vector3.Distance(startFlat, new Vector3(mapGrid.CellCenterWorld(x1, z1).x, 0f, mapGrid.CellCenterWorld(x1, z1).z));
-        if (total < 0.0001f) total = 0.0001f;
-
-        float occH = 0f;
-        bool occFull = false;
-        bool targetVisible = false;
-
-        for (int i = 0; i < _rayBuffer.Count; i++)
-        {
-            var c = _rayBuffer[i];
-            bool visible = CheckCellVisibility(c, i == 0, targetWorldY, eye, startFlat, total, ref occH, ref occFull, mark);
-            if (c.x == x1 && c.y == z1)
-                targetVisible = visible;
-            if (!visible) continue;
-
-            CheckNeighbor(c.x - 1, c.y, targetWorldY, eye, startFlat, total, ref occH, ref occFull, mark);
-            CheckNeighbor(c.x + 1, c.y, targetWorldY, eye, startFlat, total, ref occH, ref occFull, mark);
-            CheckNeighbor(c.x, c.y - 1, targetWorldY, eye, startFlat, total, ref occH, ref occFull, mark);
-            CheckNeighbor(c.x, c.y + 1, targetWorldY, eye, startFlat, total, ref occH, ref occFull, mark);
-        }
-
-        return targetVisible;
-    }
-
-    private bool CheckCellVisibility(Vector2Int c, bool alwaysVisible, float targetWorldY,
-        Vector3 eye, Vector3 startFlat, float total,
-        ref float occH, ref bool occFull, bool mark)
-    {
-        if (mark) _visitedSet.Add(c);
-
-        bool visible;
-        if (alwaysVisible)
-            visible = true;
-        else if (occFull)
-            visible = false;
-        else if (occH > 0f)
-        {
-            Vector3 cc = mapGrid.CellCenterWorld(c.x, c.y);
-            Vector3 flat = cc;
-            flat.y = 0f;
-            float t = Vector3.Distance(startFlat, flat) / total;
-            float rayY = Mathf.Lerp(eye.y, targetWorldY, t);
-            visible = (rayY - cc.y) > occH;
-        }
-        else
-            visible = true;
-
-        if (visible && mark)
-            _visibleSet.Add(c);
-        if (!visible) return false;
-
-        mapGrid.GetEffectiveSightCover(c.x, c.y, out var mode, out float coverH);
-        if (mode == MapGrid.SightCoverMode.Full)
-            occFull = true;
-        else if (mode == MapGrid.SightCoverMode.MaxHeight)
-            occH = Mathf.Max(occH, coverH);
-        return true;
-    }
-
-    private void CheckNeighbor(int nx, int nz, float targetWorldY,
-        Vector3 eye, Vector3 startFlat, float total,
-        ref float occH, ref bool occFull, bool mark)
-    {
-        if (occFull) return;
-        if (nx < 0 || nz < 0 || nx >= mapGrid.Width || nz >= mapGrid.Depth) return;
-
-        var nc = new Vector2Int(nx, nz);
-        if (!_shapeSet.Contains(nc) && !InShape(mapGrid.CellCenterWorld(nx, nz))) return;
-        if (mark && _visitedSet.Contains(nc)) return;
-
-        CheckCellVisibility(nc, false, targetWorldY, eye, startFlat, total, ref occH, ref occFull, mark);
-    }
-
-    private static void Supercover(int x0, int z0, int x1, int z1, List<Vector2Int> dst)
-    {
-        dst.Clear();
-        int dx = x1 - x0;
-        int dz = z1 - z0;
-        int nx = Mathf.Abs(dx);
-        int nz = Mathf.Abs(dz);
-        int sx = dx > 0 ? 1 : -1;
-        int sz = dz > 0 ? 1 : -1;
-        int x = x0;
-        int z = z0;
-        dst.Add(new Vector2Int(x, z));
-
-        for (int ix = 0, iz = 0; ix < nx || iz < nz;)
-        {
-            int decision = (1 + 2 * ix) * nz - (1 + 2 * iz) * nx;
-            if (decision == 0)
-            {
-                x += sx;
-                z += sz;
-                ix++;
-                iz++;
-            }
-            else if (decision < 0)
-            {
-                x += sx;
-                ix++;
-            }
-            else
-            {
-                z += sz;
-                iz++;
-            }
-            dst.Add(new Vector2Int(x, z));
-        }
-    }
-
     private void DrawVisionShape(bool gizmo)
     {
         Vector3 eye = EyePosition;
@@ -547,7 +404,7 @@ public class PlayerVision : MonoBehaviour
         _partialBuffer.Clear();
         _blockedBuffer.Clear();
 
-        mapGrid.WorldToCell(OriginTransform.position, out int pcx, out int pcz);
+        mapGrid.WorldToContainingCell(OriginTransform.position, out int pcx, out int pcz);
         float peek = Mathf.Max(eyeHeight, peekHeight);
 
         for (int i = 0; i < _shapeBuffer.Count; i++)

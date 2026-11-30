@@ -253,6 +253,18 @@ public class WerewolfAlphaStalker : MonoBehaviour
 
     private NodeStatus TickHide()
     {
+        // C2: при живых собратьях FogPatch Hide не используем (Brain уже держит Surround).
+        var packMgr = WerewolfPackManager.Instance;
+        if (packMgr != null && packMgr.HasLivingNonAlphaWolves())
+        {
+            _currentCover = null;
+            _reactTimer = 0f;
+            Vector3 hold = ClampGoal(perception.PlayerPos + perception.DirFromPlayerFlat * stalkMax);
+            MoveAlongPath(hold, stalkSpeed, _dt);
+            locomotion.FaceTowards(perception.PlayerPos, _dt);
+            return NodeStatus.Running;
+        }
+
         Vector3 player = perception.PlayerPos;
         _pressure += pressurePerSecond * _dt;
         if (autoCallWhenPressured && _pressure >= 1f) onReadyToCall?.Invoke();

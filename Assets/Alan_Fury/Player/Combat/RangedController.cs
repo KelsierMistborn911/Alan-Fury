@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 /// <summary>
 /// Дальний бой отдельно от HumanoidCombat.
@@ -162,7 +162,7 @@ public class RangedController : MonoBehaviour
 
     void BeginDraw(WeaponData weapon)
     {
-        if (resources != null && !resources.HasStamina(weapon.staminaCost * 0.5f))
+        if (resources != null && !resources.CanAffordOrSecondWind(weapon.staminaCost * 0.5f))
             return;
         IsDrawing = true;
         _drawStart = Time.time;
@@ -291,13 +291,13 @@ public class RangedController : MonoBehaviour
             : weapon.staminaCost;
         if (resources != null)
         {
-            if (!resources.HasStamina(cost))
+            if (!resources.CanAffordOrSecondWind(cost))
             {
                 ChargePercent = 0f;
                 ResetAimState();
                 return;
             }
-            resources.SpendStamina(cost);
+            resources.TrySpendOrSecondWind(cost);
         }
 
         Vector3 dir = ShotDir.sqrMagnitude > 0.01f ? ShotDir : AimDir();

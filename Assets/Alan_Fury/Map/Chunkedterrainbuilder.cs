@@ -500,6 +500,24 @@ public class ChunkedTerrainBuilder : MonoBehaviour
     /// Координаты мировые: клетка (x,z) → (x*tileSize, z*tileSize).
     /// Скаты/стенки как в обычном билде, но только внутри этого чанка + бордюр.
     /// </summary>
+    float[,] _lastStreamH;
+    int _lastStreamX0, _lastStreamZ0, _lastStreamN;
+
+    /// <summary>
+    /// Высота клетки в ПОСЛЕДНЕМ построенном стрим-чанке — после CleanSmallTerraces, то есть та,
+    /// что реально стоит в меше. Дорога по ней не проваливается под поднятые мелкие террасы.
+    /// </summary>
+    public bool TryStreamCellHeight(int x, int z, out float h)
+    {
+        h = 0f;
+        if (_lastStreamH == null) return false;
+        int ix = x - _lastStreamX0;
+        int iz = z - _lastStreamZ0;
+        if (ix < 0 || iz < 0 || ix >= _lastStreamN || iz >= _lastStreamN) return false;
+        h = _lastStreamH[ix, iz];
+        return true;
+    }
+
     public GameObject BuildStreamChunk(int chunkX, int chunkZ, System.Func<int, int, float> heightAt, int cells)
     {
         cells = Mathf.Max(2, cells);
@@ -513,6 +531,10 @@ public class ChunkedTerrainBuilder : MonoBehaviour
             cellH[ix, iz] = heightAt(x0 + ix - border, z0 + iz - border);
 
         CleanSmallTerraces(cellH, n, Mathf.Max(1, minTerraceCells));
+        _lastStreamH = cellH;
+        _lastStreamX0 = x0 - border;
+        _lastStreamZ0 = z0 - border;
+        _lastStreamN = n;
 
         // все четыре угла клетки — одна высота, без сварки и склонов
         var corner = new float[cells, cells, 4];

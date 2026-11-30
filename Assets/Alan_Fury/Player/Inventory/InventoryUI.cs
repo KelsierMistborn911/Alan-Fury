@@ -243,11 +243,27 @@ public class InventoryUI : MonoBehaviour
             bool any = false;
             if (slot.item.type == ItemData.ItemType.Equipment && slot.item.weapon != null)
             {
-                AddMenuRow("Надеть", () =>
+                if (slot.item.weapon.type == WeaponData.WeaponType.Torch)
                 {
-                    inventory.Equip(index);
-                    CloseMenu();
-                });
+                    AddMenuRow("В левую руку", () =>
+                    {
+                        inventory.Equip(index, true);
+                        CloseMenu();
+                    });
+                    AddMenuRow("В правую руку", () =>
+                    {
+                        inventory.Equip(index, false);
+                        CloseMenu();
+                    });
+                }
+                else
+                {
+                    AddMenuRow("Надеть", () =>
+                    {
+                        inventory.Equip(index);
+                        CloseMenu();
+                    });
+                }
                 any = true;
             }
             if (slot.item.CanUse)

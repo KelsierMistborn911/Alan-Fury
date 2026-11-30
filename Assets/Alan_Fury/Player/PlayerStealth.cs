@@ -39,6 +39,12 @@ public class PlayerStealth : MonoBehaviour
     /// <summary>Итоговая заметность (пока = base; позже статы, баффы, раны).</summary>
     public float Noticeability => baseNoticeability;
 
+    /// <summary>Low sight sample only during slow sneaking, not running or sprinting.
+    /// 0.9 m fits behind the second tree-root ring (1 m).</summary>
+    public bool IsSlowSneaking => _movement != null && _movement.IsSneaking
+        && _movement.CurrentGaitLevel <= 1;
+    public float SneakSightHeight => 0.9f;
+
     private HumanoidLocomotion _movement;
     private HumanoidCombat _combat;
 

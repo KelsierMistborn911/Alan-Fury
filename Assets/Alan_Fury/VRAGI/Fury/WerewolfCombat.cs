@@ -245,6 +245,20 @@ public class WerewolfCombat : MonoBehaviour
     {
         Live.Remove(this);
         EndCling();
+        // Если выключили из-за смерти (в т.ч. альфа при бегстве) — удар и замах не должны зависнуть.
+        if (stats != null && !stats.IsAlive) CancelAll();
+    }
+
+    /// <summary>Оборвать любую атаку: хитбокс/телеграф выключить, фазу в Idle, серию и хватку сбросить. Зовётся при смерти.</summary>
+    public void CancelAll()
+    {
+        if (melee != null) melee.Stop();
+        if (hitbox != null) hitbox.Deactivate();
+        EndCling();
+        _phase = Phase.Idle;
+        _phaseTimer = 0f;
+        _jumpAirborne = false;
+        _combo = 0;
     }
 
     void Start()

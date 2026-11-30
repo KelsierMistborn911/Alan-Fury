@@ -1,0 +1,102 @@
+﻿diff --git a/Assets/Alan_Fury/Map/Forest/NatureRenderer.cs b/Assets/Alan_Fury/Map/Forest/NatureRenderer.cs
+index e5c7cc9..02e5e33 100644
+--- a/Assets/Alan_Fury/Map/Forest/NatureRenderer.cs
++++ b/Assets/Alan_Fury/Map/Forest/NatureRenderer.cs
+@@ -33,9 +33,9 @@ public class NatureRenderer : MonoBehaviour
+     public float seeThroughAlpha = 0.72f;
+     public Color silhouetteColor = new Color(0.015f, 0.015f, 0.02f, 1f);
+     [Tooltip("Насколько близко дерево к лучу камера→клетка, чтобы считаться заслоном.")]
+-    public float coverRadius = 3.2f;
++    [HideInInspector] public float coverRadius = 3.2f; // legacy serialized value, no longer used
+     [Tooltip("Луч проверки идёт не в камеру, а на столько метров за неё.")]
+-    public float coverBehindCamera = 1.5f;
++    [HideInInspector] public float coverBehindCamera = 1.5f; // legacy, no longer used
+     [Header("Оптимизация (Троттлинг)")]
+     [Tooltip("Как часто проверять, закрывает ли дерево клетку зрения. Секунды, не меньше 0.5.")]
+     public float fadeCheckInterval = 0.5f;
+@@ -315,50 +315,41 @@ public class NatureRenderer : MonoBehaviour
+         for (int i = 0; i < _visCells.Count; i++)
+         {
+             var c = _visCells[i];
+-            bool edge = IsVisEdge(c);
+-            // крайние — все; внутренние — через одну (шахматка)
+-            if (!edge && ((c.x + c.y) & 1) != 0) continue;
+             _visCenters.Add(grid.CellCenterWorld(c.x, c.y));
+         }
+     }
+-    private bool IsVisEdge(Vector2Int c)
+-    {
+-        for (int dx = -1; dx <= 1; dx++)
+-            for (int dz = -1; dz <= 1; dz++)
+-            {
+-                if (dx == 0 && dz == 0) continue;
+-                if (!_visSet.Contains(new Vector2Int(c.x + dx, c.y + dz)))
+-                    return true;
+-            }
+-        return false;
+-    }
++
+     private bool CoversVisibleCell(Vector3 treePos)
+     {
+-        if (cam == null || _visCenters.Count == 0) return false;
+-        Vector3 camPos = cam.transform.position;
+-        float behind = Mathf.Max(0f, coverBehindCamera);
+-        float r2 = coverRadius * coverRadius;
++        if (cam == null || _visCenters.Count == 0 || playerVision == null) return false;
++        var grid = playerVision.mapGrid;
++        if (grid == null || !grid.IsReady) return false;
++        grid.WorldToContainingCell(treePos, out int cx, out int cz);
++        if (!grid.InBounds(cx, cz)) return false;
++        Vector3 center = grid.CellCenterWorld(cx, cz);
++        float half = grid.TileSize * 0.5f;
++        Vector3 camera = cam.transform.position;
+         for (int i = 0; i < _visCenters.Count; i++)
+         {
+-            Vector3 cell = _visCenters[i];
+-            Vector3 toCell = cell - camPos;
+-            float len = toCell.magnitude;
+-            if (len < 2f) continue;
+-            Vector3 dir = toCell / len;
+-            Vector3 start = camPos - dir * behind;
+-            Vector3 toCellFromStart = cell - start;
+-            float len2 = toCellFromStart.sqrMagnitude;
+-            if (len2 < 4f) continue;
+-            float along = Vector3.Dot(treePos - start, toCellFromStart) / len2;
+-            if (along < 0f || along > 1.02f) continue;
+-            Vector3 closest = start + toCellFromStart * along;
+-            float sx = treePos.x - closest.x;
+-            float sz = treePos.z - closest.z;
+-            if (sx * sx + sz * sz <= r2)
++            Vector3 end = _visCenters[i];
++            float enter = 0f, exit = 1f;
++            // XZ ray segment vs the central tile only. Root rings never enter this test.
++            if (ClipTrunkAxis(camera.x, end.x - camera.x, center.x - half, center.x + half, ref enter, ref exit)
++                && ClipTrunkAxis(camera.z, end.z - camera.z, center.z - half, center.z + half, ref enter, ref exit))
+                 return true;
+         }
+         return false;
+     }
++
++    private static bool ClipTrunkAxis(float start, float delta, float min, float max,
++        ref float enter, ref float exit)
++    {
++        if (Mathf.Abs(delta) < 0.0001f) return start >= min && start <= max;
++        float a = (min - start) / delta, b = (max - start) / delta;
++        enter = Mathf.Max(enter, Mathf.Min(a, b));
++        exit = Mathf.Min(exit, Mathf.Max(a, b));
++        return enter <= exit;
++    }
+     private void DrawNative(NaturePlacement.NatureVariant v, List<Matrix4x4> roots,
+         MaterialPropertyBlock block, UnityEngine.Rendering.ShadowCastingMode shadows)
+     {
+@@ -583,7 +574,9 @@ public class NatureRenderer : MonoBehaviour
+     {
+         if (!fadeTreesInVision || playerVision == null) return false;
+         if (playerVision.mapGrid == null || !playerVision.mapGrid.IsReady) return false;
+-        return playerVision.InShape(playerVision.mapGrid.CellCenterWorld(cx, cz));
++        var grid = playerVision.mapGrid;
++        if (!grid.HasFlag(cx, cz, MapGrid.OccupancyFlags.TreeTrunk)) return false;
++        return CoversVisibleCell(grid.CellCenterWorld(cx, cz));
+     }
+     [ContextMenu("Clear Live")]
+     public void ClearLive()

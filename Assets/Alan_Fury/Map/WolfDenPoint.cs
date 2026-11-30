@@ -11,6 +11,9 @@ public class WolfDenPoint : MonoBehaviour
     public float nearMax = 48f;
     public int seed = 0;
 
+    [Tooltip("Сколько отдыхающих волков схлопнуто в логово, пока игрок далеко.")]
+    public int restingCount;
+
     public Vector3 Position => transform.position;
 
     void Start()
@@ -28,13 +31,15 @@ public class WolfDenPoint : MonoBehaviour
     {
         var stream = FindObjectOfType<LocationStream>();
         Vector3 center = Vector3.zero;
+        // центр пущи = центр семёрки (единый источник RegionLayout.CenterSmall)
+        var c = RegionLayout.CenterSmall(RegionLayout.Howling.x, RegionLayout.Howling.y);
         if (stream != null)
-            center = stream.HexToWorld(RegionHexMap.HowlingQ, RegionHexMap.HowlingR);
+            center = stream.HexToWorld(c.x, c.y);
         else
         {
             // запасной расчёт pointy-top, сторона 200
             float hexSize = 200f;
-            int q = RegionHexMap.HowlingQ, r = RegionHexMap.HowlingR;
+            int q = c.x, r = c.y;
             center = new Vector3(
                 hexSize * (Mathf.Sqrt(3f) * q + Mathf.Sqrt(3f) * 0.5f * r),
                 0f,

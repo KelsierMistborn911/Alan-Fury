@@ -68,14 +68,24 @@ public class WerewolfBrain : MonoBehaviour
         ApplyMode(Mode.Patrol, force: true);
     }
 
+    private WerewolfStats _stats;
+
     void Update()
     {
+        // Мёртвый волк ничего не решает (страховка: сам компонент тоже выключается при смерти).
+        if (_stats == null) _stats = GetComponent<WerewolfStats>();
+        if (_stats != null && !_stats.IsAlive) return;
+
         if (WolfDuty.BlocksMove(this)) return;
         var cc = GetComponent<CrowdControl>();
         if (cc != null && cc.IsStunned) return;
 
         if (IsSelfAlpha())
+        {
             _combatRequested = false;
+            // C2: пока живы другие волки — Surround, без Stalker/FogPatch Hide.
+            if (TickAlphaPackSurround()) return;
+        }
         else if (perception != null && perception.IsLocked)
             RequestCombat();
         else if (perception != null && !perception.IsLocked)
@@ -307,6 +317,35 @@ public class WerewolfBrain : MonoBehaviour
     }
 
     static float FlatDist(Vector3 a, Vector3 b) => Mathf.Sqrt(FlatSqr(a, b));
+
+    /// <summary>
+    /// C2: при живых собратьях альфа не прячется и не stalk-ит — только SurroundBrain.
+    /// Одна — обычный Stalker (Pursue/Flee/Hide).
+    /// </summary>
+    bool TickAlphaPackSurround()
+    {
+        var pack = WerewolfPackManager.Instance;
+        bool mates = pack != null && pack.HasLivingNonAlphaWolves();
+        var sb = GetComponent<WerewolfSurroundBrain>();
+
+        if (mates && perception != null && perception.IsLocked)
+        {
+            if (_mode != Mode.Stalk)
+            {
+                _mode = Mode.Stalk;
+                SetEnabled(patrol, false);
+                SetEnabled(investigate, false);
+                SetEnabled(stalker, false);
+                ClearPath();
+            }
+            if (sb != null && !sb.enabled) sb.enabled = true;
+            return true;
+        }
+
+        if (sb != null && sb.enabled)
+            sb.enabled = false;
+        return false;
+    }
 
     bool IsSelfAlpha()
     {

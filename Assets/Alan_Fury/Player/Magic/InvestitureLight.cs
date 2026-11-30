@@ -49,6 +49,12 @@ public class InvestitureLight : MonoBehaviour
     public bool usePointLight = true;
     public Color lightColor = new Color(1f, 0.9f, 0.6f);
     public float lightRange = 8f;
+    [Tooltip("Сила света за 1 впитанную ячейку. 3 ячейки = 80 (как старая лампа игрока).")]
+    public float intensityPerCell = 80f / 3f;
+    [Tooltip("Дальность света за 1 впитанную ячейку. 3 ячейки = 250 (как старая лампа игрока).")]
+    public float rangePerCell = 250f / 3f;
+    [Tooltip("Ульта: множитель к свету полной шкалы (levels ячеек).")]
+    public float ultLightMultiplier = 1.1f;
 
     // Состояние
     public float Absorbed { get; private set; }
@@ -210,18 +216,27 @@ public class InvestitureLight : MonoBehaviour
 
     private void UpdateVisual()
     {
-        float t = Mathf.Clamp01(currentFill / levels);
-        float faceK = CurrentLevel > 0 ? Mathf.Lerp(0.25f, 1f, t) : 0f;
-        if (Absorbed > 0.01f)
-            faceK = Mathf.Max(faceK, 0.6f + AbsorbLevel * 0.05f);
+        float faceK = 0f;
+        if (IsUltActive)
+            faceK = 1f;
+        else if (Absorbed > 0.01f)
+            faceK = Mathf.Clamp01(Absorbed / levels);
 
         if (_faceMat != null)
             _faceMat.SetColor(EmissionId, faceEmission * (maxFaceIntensity * faceK));
 
         if (_light != null)
         {
-            _light.intensity = faceK * 1.4f;
-            _light.enabled = faceK > 0.01f;
+            // Свет линейно от числа впитанных ячеек (не выше полной шкалы).
+            float cells = 0f;
+            if (IsUltActive)
+                cells = levels * ultLightMultiplier;
+            else if (Absorbed > 0.01f)
+                cells = Mathf.Min(Absorbed, levels);
+
+            _light.intensity = cells * intensityPerCell;
+            _light.range = cells > 0.01f ? Mathf.Max(lightRange, cells * rangePerCell) : lightRange;
+            _light.enabled = cells > 0.01f;
         }
     }
 

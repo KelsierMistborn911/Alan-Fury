@@ -15,7 +15,7 @@ public class PlayerStatsHUD : MonoBehaviour
 
     [Header("Размещение")]
     [Tooltip("Смещение HUD над игроком (м).")]
-    public Vector3 offset = new Vector3(0f, 2.6f, 0f);
+    public Vector3 offset = new Vector3(0f, 3.5f, 0f);
     [Tooltip("Ширина полоски (м).")]
     public float barWidth = 1.8f;
     [Tooltip("Высота полоски (м).")]

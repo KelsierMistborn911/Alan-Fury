@@ -1,0 +1,20 @@
+SYNTAX OK Map/RegionMap/RegionHexMap.cs
+SYNTAX OK Map/MapLayout.cs
+SYNTAX OK Map/LocationStream.cs
+SYNTAX OK Map/Forest/Forest.cs
+SYNTAX OK Map/Forest/Leshiy.cs
+SYNTAX OK Map/MapGrid.cs
+SYNTAX OK Map/Forest/NaturePlacement.cs
+SYNTAX OK Map/Forest/NatureRenderer.cs
+SYNTAX OK PlayerVision.cs
+SYNTAX OK PlayerStealth.cs
+SYNTAX OK NpcPerception.cs
+COVER CONTRACT OK center=Full; first=8 cells/1.5m; second=16 cells/1m
+LOS ALGORITHM CHECKS OK trunk, high rays, low roots, standing vs slow sneak, outside rings, corner touch
+DENSITY CONTRACT OK forest main .55->.35 small .20->.12; thicket and grove unchanged
+REGION shift=-2: road=8 (+2 site endpoints), forest-on-road=4, unique eligible first-ring neighbors=11; sites/thicket/clearing protected
+REGION shift=-1: road=8 (+2 site endpoints), forest-on-road=4, unique eligible first-ring neighbors=11; sites/thicket/clearing protected
+REGION shift=0: road=8 (+2 site endpoints), forest-on-road=4, unique eligible first-ring neighbors=11; sites/thicket/clearing protected
+REGION shift=1: road=8 (+2 site endpoints), forest-on-road=4, unique eligible first-ring neighbors=11; sites/thicket/clearing protected
+REGION shift=2: road=8 (+2 site endpoints), forest-on-road=4, unique eligible first-ring neighbors=11; sites/thicket/clearing protected
+NOTE: syntax and algorithm checks only; Unity compilation and play-mode were NOT run.

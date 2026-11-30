@@ -4,6 +4,7 @@ using UnityEngine;
 /// Мозг волка-окружателя (роль Surround).
 /// Волк держит сектор кольца, выданный менеджером стаи, и ищет в нём лучшую позицию:
 /// подальше от соседей, поближе к середине своего сектора, покороче переход.
+/// Пока дальше minDistance — догон к игроку; после — кольцо к preferredDistance.
 /// Сблизился игрок — отступает. На взгляд игрока не реагирует, это открытое окружение.
 ///
 /// Ничего сам не рендерит и не бьёт: восприятие — NpcPerception,
@@ -94,6 +95,18 @@ public class WerewolfSurroundBrain : MonoBehaviour
         float dist = perception.DistanceToPlayer;
         var pack = WerewolfPackManager.Instance;
         bool packScatter = pack != null && pack.IsPackScattering;
+
+        // До minDistance — только догон (без секторов/разбега по кольцу).
+        if (!packScatter && dist > minDistance)
+        {
+            if (locomotion != null)
+            {
+                locomotion.SetStance(WerewolfLocomotion.Stance.Quad);
+                if (locomotion.IsChangingStance) return;
+                locomotion.MoveTo(perception.PlayerPos, fleeSpeed, dt);
+            }
+            return;
+        }
 
         // Срыв стаи — все жмут наружу; иначе отступаем только от сближения.
         bool threatened = packScatter || dist < minDistance;

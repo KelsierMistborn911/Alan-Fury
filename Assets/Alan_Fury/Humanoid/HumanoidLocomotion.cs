@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 [System.Serializable]
 public struct GaitConfig
@@ -26,9 +26,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 90f,
         deceleration = 80f,
         stepDistance = 2.1f,
-        stepDuration = 0.18f,
-        stepFrequency = 5.0f,
-        stepHop = 0f
+        stepDuration = 0.20f,
+        stepFrequency = 4.5f,
+        stepHop = 0.04f
     };
 
     public GaitConfig run = new GaitConfig
@@ -37,9 +37,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 28f,
         deceleration = 20f,
         stepDistance = 1.75f,
-        stepDuration = 0.16f,
-        stepFrequency = 3.6f,
-        stepHop = 0f
+        stepDuration = 0.18f,
+        stepFrequency = 3.3f,
+        stepHop = 0.05f
     };
 
     public GaitConfig sprint = new GaitConfig
@@ -48,9 +48,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 95f,
         deceleration = 55f,
         stepDistance = 1.85f,
-        stepDuration = 0.18f,
-        stepFrequency = 3.8f,
-        stepHop = 0f
+        stepDuration = 0.20f,
+        stepFrequency = 3.5f,
+        stepHop = 0.06f
     };
 
     [Header("Боевые режимы движения")]
@@ -60,9 +60,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 90f,
         deceleration = 80f,
         stepDistance = 2.15f,
-        stepDuration = 0.14f,
-        stepFrequency = 6.8f,
-        stepHop = 0f
+        stepDuration = 0.16f,
+        stepFrequency = 6.0f,
+        stepHop = 0.03f
     };
 
     public GaitConfig combatRun = new GaitConfig
@@ -71,9 +71,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 85f,
         deceleration = 70f,
         stepDistance = 2.25f,
-        stepDuration = 0.18f,
-        stepFrequency = 5.2f,
-        stepHop = 0f
+        stepDuration = 0.20f,
+        stepFrequency = 4.7f,
+        stepHop = 0.04f
     };
 
     public GaitConfig combatSprint = new GaitConfig
@@ -82,9 +82,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 95f,
         deceleration = 55f,
         stepDistance = 2.05f,
-        stepDuration = 0.18f,
-        stepFrequency = 3.7f,
-        stepHop = 0f
+        stepDuration = 0.20f,
+        stepFrequency = 3.4f,
+        stepHop = 0.05f
     };
 
     [Header("Скрытность")]
@@ -94,9 +94,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 20f,
         deceleration = 30f,
         stepDistance = 0.55f,
-        stepDuration = 0.40f,
-        stepFrequency = 1.8f,
-        stepHop = 0f
+        stepDuration = 0.44f,
+        stepFrequency = 1.65f,
+        stepHop = 0.02f
     };
     public GaitConfig sneakRun = new GaitConfig
     {
@@ -104,9 +104,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 18f,
         deceleration = 22f,
         stepDistance = 0.85f,
-        stepDuration = 0.28f,
-        stepFrequency = 2.6f,
-        stepHop = 0f
+        stepDuration = 0.31f,
+        stepFrequency = 2.35f,
+        stepHop = 0.03f
     };
     public GaitConfig sneakSprint = new GaitConfig
     {
@@ -114,9 +114,9 @@ public class HumanoidLocomotion : MonoBehaviour
         acceleration = 14f,
         deceleration = 20f,
         stepDistance = 1.05f,
-        stepDuration = 0.22f,
-        stepFrequency = 3.2f,
-        stepHop = 0f
+        stepDuration = 0.25f,
+        stepFrequency = 2.9f,
+        stepHop = 0.04f
     };
 
     [Header("Штраф за движение боком и спиной")]
@@ -129,6 +129,8 @@ public class HumanoidLocomotion : MonoBehaviour
 
     [Header("Уворот")]
     public float dodgeSpeed = 56f;
+    public float dodgeStaminaCost = 20f;
+    public float sprintStaminaPerSecond = 18f;
     public float dodgeDuration = 0.18f;
     public float dodgeCooldown = 0.5f;
     [Tooltip("Максимальный доворот WASD за секунду во время уворота.")]
@@ -189,6 +191,8 @@ public class HumanoidLocomotion : MonoBehaviour
     [Range(0.2f, 1f)] public float turnRecoverStart = 0.92f;
     [Range(0.2f, 1f)] public float sprintTurnRecoverStart = 0.66f;
     public float gravity = -20f;
+    public float ultSpeedMult = 2f;
+    public float ultHoverHeight = 0.5f;
 
     [Header("Анимация")]
     public Animator animator;
@@ -201,6 +205,24 @@ public class HumanoidLocomotion : MonoBehaviour
 
     [Header("Граница карты (опционально)")]
     public MapBoundary boundary;
+
+    [Header("Проходимость (MapGrid)")]
+    public MapGrid mapGrid;
+    [Tooltip("Запас перед стволом по ходу движения (м).")]
+    public float passabilityLookahead = 0.4f;
+    [Tooltip("Множитель скорости на корнях/кустах. Ствол по-прежнему непроходим.")]
+    [Range(0.5f, 1f)] public float roughSpeedMult = 0.78f;
+    [Tooltip("Множитель частоты шага на трудной клетке.")]
+    [Range(0.2f, 1f)] public float roughStepFreqMult = 0.6f;
+    [Tooltip("Множитель длительности шага на трудной клетке.")]
+    [Range(1f, 2f)] public float roughStepDurMult = 1.25f;
+    [Tooltip("Подскок шага на трудной клетке (м), если у походки hop меньше.")]
+    public float roughStepHop = 0.08f;
+    [Tooltip("Время входа/выхода из трудной походки (с).")]
+    public float roughBlendTime = 0.2f;
+    private float _nextGridSearch;
+    private float _roughFactor;
+    private float _prevStepHopY;
 
     protected CharacterController Controller;
     protected HumanoidCombat Combat;
@@ -494,6 +516,8 @@ public class HumanoidLocomotion : MonoBehaviour
         if (Combat != null && Combat.IsCharging) return false;
         worldDir.y = 0f;
         if (worldDir.sqrMagnitude < 0.01f) return false;
+        if (Resources != null && !Resources.TrySpendOrSecondWind(dodgeStaminaCost))
+            return false;
         _altDash = false;
         _lungeLeft = 0f;
         _maneuverDir = worldDir.normalized;
@@ -607,6 +631,7 @@ public class HumanoidLocomotion : MonoBehaviour
             return;
         }
 
+        TickRoughTerrain();
         ApplyGait();
         TickWeaponStuck();
         TickEmbedPull();
@@ -675,7 +700,91 @@ public class HumanoidLocomotion : MonoBehaviour
         if (boundary != null && boundary.IsReady)
             delta = boundary.Constrain(transform.position, delta);
 
+        delta = ApplyTerrainPassability(delta);
         Controller.Move(delta);
+    }
+
+    MapGrid ResolveMapGrid()
+    {
+        if (mapGrid == null && Time.time >= _nextGridSearch)
+        {
+            _nextGridSearch = Time.time + 2f;
+            mapGrid = FindObjectOfType<MapGrid>();
+        }
+        return mapGrid;
+    }
+
+    bool PassabilityBlocked(MapGrid grid, Vector3 from, Vector3 d)
+    {
+        float len = d.magnitude;
+        if (len < 0.0001f) return false;
+        Vector3 dir = d / len;
+        int n = Mathf.Max(1, Mathf.CeilToInt(len / Mathf.Max(0.5f, grid.TileSize * 0.5f)));
+        for (int i = 1; i <= n; i++)
+            if (grid.IsMoveBlockedWorld(from + d * (i / (float)n))) return true;
+        return grid.IsMoveBlockedWorld(from + d + dir * passabilityLookahead);
+    }
+
+    float PassabilityMult(MapGrid grid, Vector3 p)
+    {
+        if (grid.IsMoveBlockedWorld(p)) return roughSpeedMult;
+        float m = grid.GetMoveSpeedMultWorld(p);
+        return m < 0.999f ? roughSpeedMult : 1f;
+    }
+
+    bool IsDifficultCell(MapGrid grid, Vector3 p)
+    {
+        if (grid == null || !grid.IsReady) return false;
+        if (grid.IsMoveBlockedWorld(p)) return false;
+        return grid.GetMoveSpeedMultWorld(p) < 0.999f;
+    }
+
+    void TickRoughTerrain()
+    {
+        float target = 0f;
+        MapGrid grid = ResolveMapGrid();
+        if (IsDifficultCell(grid, transform.position))
+            target = 1f;
+        float rate = roughBlendTime > 0.0001f ? Time.deltaTime / roughBlendTime : 1f;
+        _roughFactor = Mathf.MoveTowards(_roughFactor, target, rate);
+    }
+
+    GaitConfig WithRough(GaitConfig g)
+    {
+        if (_roughFactor <= 0.001f) return g;
+        g.stepFrequency = Mathf.Lerp(g.stepFrequency, g.stepFrequency * roughStepFreqMult, _roughFactor);
+        g.stepDuration = Mathf.Lerp(g.stepDuration, g.stepDuration * roughStepDurMult, _roughFactor);
+        float hop = Mathf.Max(g.stepHop, roughStepHop);
+        g.stepHop = Mathf.Lerp(g.stepHop, hop, _roughFactor);
+        return g;
+    }
+
+    Vector3 ApplyTerrainPassability(Vector3 delta)
+    {
+        Vector3 flat = new Vector3(delta.x, 0f, delta.z);
+        if (flat.sqrMagnitude < 0.00000001f) return delta;
+        MapGrid grid = ResolveMapGrid();
+        if (grid == null || !grid.IsReady) return delta;
+
+        Vector3 pos = transform.position;
+        if (!grid.IsMoveBlockedWorld(pos) && PassabilityBlocked(grid, pos, flat))
+        {
+            Vector3 dx = new Vector3(flat.x, 0f, 0f);
+            Vector3 dz = new Vector3(0f, 0f, flat.z);
+            bool xFirst = Mathf.Abs(flat.x) >= Mathf.Abs(flat.z);
+            Vector3 a = xFirst ? dx : dz;
+            Vector3 b = xFirst ? dz : dx;
+            if (!PassabilityBlocked(grid, pos, a)) flat = a;
+            else if (!PassabilityBlocked(grid, pos, b)) flat = b;
+            else flat = Vector3.zero;
+        }
+
+        if (!_isDodging && !_isRolling)
+        {
+            float mult = Mathf.Min(PassabilityMult(grid, pos), PassabilityMult(grid, pos + flat));
+            flat *= mult;
+        }
+        return new Vector3(flat.x, delta.y, flat.z);
     }
 
     void TickManeuver()
@@ -740,7 +849,7 @@ public class HumanoidLocomotion : MonoBehaviour
         if (HasParam("MoveDir")) animator.SetInteger("MoveDir", ComputeMoveDir(moveAngle));
         if (HasParam("MoveX")) animator.SetFloat("MoveX", local.x);
         if (HasParam("MoveZ")) animator.SetFloat("MoveZ", local.z);
-        if (HasParam("Moving")) animator.SetBool("Moving", true);
+        if (HasParam("Moving")) animator.SetBool("Moving", investiture == null || !investiture.IsUltActive);
     }
 
     void SetupLockManeuver(bool allowArc)
@@ -955,12 +1064,16 @@ public class HumanoidLocomotion : MonoBehaviour
             _currentGait = gait == 1 ? _stepSlowRef : _stepFastRef;
         }
 
+        _stepSlowRef = WithRough(_stepSlowRef);
+        _stepFastRef = WithRough(_stepFastRef);
+        _currentGait = WithRough(_currentGait);
+
         if (animator != null)
         {
             bool hasInput = _hadMoveInput;
             bool isMoving = hasInput || _velocity.magnitude > moveThreshold;
             if (HasParam("Gait")) animator.SetInteger("Gait", gait);
-            if (HasParam("Moving")) animator.SetBool("Moving", isMoving);
+            if (HasParam("Moving")) animator.SetBool("Moving", isMoving && !(investiture != null && investiture.IsUltActive));
             if (HasParam("Combat")) animator.SetBool("Combat", combatMode);
             if (HasParam("Armed")) animator.SetBool("Armed", armed);
             if (HasParam("Sneaking")) animator.SetBool("Sneaking", IsSneaking);
@@ -1036,6 +1149,33 @@ public class HumanoidLocomotion : MonoBehaviour
 
     void TickMovement()
     {
+        bool ultActive = investiture != null && investiture.IsUltActive;
+        if (ultActive)
+        {
+            if (_step.IsActive)
+                _step.Cancel();
+            _combatStepLock = false;
+        }
+
+        if (_currentGaitLevel == 3 && Resources != null)
+        {
+            float sprintCost = sprintStaminaPerSecond * Time.deltaTime;
+            bool paid;
+            if (Resources.CurrentStamina > 0.0001f && Resources.CurrentStamina < sprintCost)
+                paid = Resources.TrySpendOrSecondWind(Resources.CurrentStamina);
+            else
+                paid = Resources.TrySpendOrSecondWind(sprintCost);
+            if (!paid)
+            {
+                _currentGaitLevel = _inCombat ? 1 : 2;
+                _currentGait = IsSneaking
+                    ? (_currentGaitLevel == 1 ? sneakWalk : sneakRun)
+                    : (_inCombat ? combatWalk : run);
+                _stepFastRef = WithRough(_currentGait);
+                _currentGait = _stepFastRef;
+            }
+        }
+
         Vector3 targetDir = DesiredMoveDir;
         if (Combat != null && Combat.IsInShock && targetDir.sqrMagnitude > 0.01f && _recoilDir.sqrMagnitude > 0.01f)
         {
@@ -1101,29 +1241,36 @@ public class HumanoidLocomotion : MonoBehaviour
             float redirectAngle = _inCombat ? combatRedirectAngle : stepRedirectAngle;
             bool turning = headingErr >= redirectAngle;
 
-            if (_inCombat && _step.IsActive)
+            if (!ultActive)
             {
-            }
-            else if (turning)
-            {
-                _step.Cancel();
-                BeginStep(targetDir);
-                if (isSprinting)
+                if (_inCombat && _step.IsActive)
                 {
-                    _turnRecover = sprintTurnRecoverStart;
-                    float keptSpeed = Mathf.Max(0f, Vector3.Dot(_velocity, targetDir));
-                    _velocity = targetDir * keptSpeed * sprintTurnRecoverStart;
                 }
-                else
+                else if (turning)
                 {
-                    _turnRecover = 1f;
-                    _velocity = targetDir * _velocity.magnitude;
+                    _step.Cancel();
+                    BeginStep(targetDir);
+                    if (isSprinting)
+                    {
+                        _turnRecover = sprintTurnRecoverStart;
+                        float keptSpeed = Mathf.Max(0f, Vector3.Dot(_velocity, targetDir));
+                        _velocity = targetDir * keptSpeed * sprintTurnRecoverStart;
+                    }
+                    else
+                    {
+                        _turnRecover = 1f;
+                        _velocity = targetDir * _velocity.magnitude;
+                    }
+                }
+                else if (!_step.IsActive)
+                {
+                    BeginStep(targetDir);
+                    _turnRecover = isSprinting ? 1f : Mathf.MoveTowards(_turnRecover, 1f, 0.55f);
                 }
             }
-            else if (!_step.IsActive)
+            else
             {
-                BeginStep(targetDir);
-                _turnRecover = isSprinting ? 1f : Mathf.MoveTowards(_turnRecover, 1f, 0.55f);
+                _turnRecover = Mathf.MoveTowards(_turnRecover, 1f, 0.55f);
             }
 
             float speedMult = DirectionSpeedMultiplier(targetDir);
@@ -1149,8 +1296,8 @@ public class HumanoidLocomotion : MonoBehaviour
                     ClearWeaponStuck();
             }
 
-            Vector3 moveDir = _stepDir.sqrMagnitude > 0.01f ? _stepDir : targetDir;
-            if (_step.IsActive && !(_inCombat && !isSprinting))
+            Vector3 moveDir = (ultActive || _stepDir.sqrMagnitude <= 0.01f) ? targetDir : _stepDir;
+            if (!ultActive && _step.IsActive && !(_inCombat && !isSprinting))
             {
                 float steer = isSprinting ? sprintAirSteer : stepAirSteer;
                 moveDir = Vector3.Slerp(_stepDir, targetDir, steer * Time.deltaTime);
@@ -1160,9 +1307,11 @@ public class HumanoidLocomotion : MonoBehaviour
                 _stepDir = moveDir;
             }
 
-            float pulse = stepPlantFloor + (1f - stepPlantFloor) * _step.Curve;
+            float pulse = ultActive ? 1f : stepPlantFloor + (1f - stepPlantFloor) * _step.Curve;
             float lightMult = investiture != null ? investiture.SpeedMultiplier : 1f;
             float targetSpeed = _currentGait.speed * speedMult * pulse * _turnRecover * lightMult;
+            if (ultActive)
+                targetSpeed *= ultSpeedMult;
             if (_combatStepLock && _stepTravel > 0.05f && _stepDur > 0.05f)
                 targetSpeed = (_stepTravel / _stepDur) * pulse;
             Vector3 targetVelocity = moveDir * targetSpeed;
@@ -1262,6 +1411,9 @@ public class HumanoidLocomotion : MonoBehaviour
 
     void BeginStep(Vector3 dir)
     {
+        if (investiture != null && investiture.IsUltActive)
+            return;
+
         dir.y = 0f;
         if (dir.sqrMagnitude < 0.01f)
             dir = transform.forward;
@@ -1273,7 +1425,7 @@ public class HumanoidLocomotion : MonoBehaviour
         _stepDir = dir;
         _stepTravel = _currentGait.stepDistance;
         _stepDur = Mathf.Max(0.0001f, _currentGait.stepDuration);
-        _stepHopAmt = 0f;
+        _stepHopAmt = _step.Hop;
     }
 
     float DirectionSpeedMultiplier(Vector3 moveDir)
@@ -1355,11 +1507,63 @@ public class HumanoidLocomotion : MonoBehaviour
 
     void ApplyGravity()
     {
-        if (Controller.isGrounded && _verticalVelocity < 0f)
+        if (!IsDead && investiture != null && investiture.IsUltActive)
+        {
+            _prevStepHopY = 0f;
+            ApplyUltHover();
+            return;
+        }
+
+        float hopY = (_step.IsActive && _step.Hop > 0.001f) ? _step.Hop * _step.Curve : 0f;
+        float dHop = hopY - _prevStepHopY;
+        _prevStepHopY = hopY;
+
+        if (Controller.isGrounded && _verticalVelocity < 0f && hopY <= 0.001f)
             _verticalVelocity = -2f;
         else
             _verticalVelocity += gravity * Time.deltaTime;
 
-        Controller.Move(new Vector3(0f, _verticalVelocity, 0f) * Time.deltaTime);
+        Controller.Move(new Vector3(0f, _verticalVelocity * Time.deltaTime + dHop, 0f));
+    }
+
+    void ApplyUltHover()
+    {
+        float lift = Mathf.Max(2f, ultHoverHeight + 1.5f);
+        Vector3 origin = transform.position + Vector3.up * lift;
+        float maxDist = lift + 8f;
+        RaycastHit[] hits = Physics.RaycastAll(
+            origin,
+            Vector3.down,
+            maxDist,
+            Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore);
+
+        float groundY = 0f;
+        float best = float.PositiveInfinity;
+        bool found = false;
+        for (int i = 0; i < hits.Length; i++)
+        {
+            Transform hitTransform = hits[i].transform;
+            if (hitTransform == transform || hitTransform.IsChildOf(transform))
+                continue;
+            if (hits[i].distance >= best)
+                continue;
+            best = hits[i].distance;
+            groundY = hits[i].point.y;
+            found = true;
+        }
+
+        if (!found)
+        {
+            _verticalVelocity += gravity * Time.deltaTime;
+            Controller.Move(new Vector3(0f, _verticalVelocity, 0f) * Time.deltaTime);
+            return;
+        }
+
+        float error = (groundY + ultHoverHeight) - transform.position.y;
+        _verticalVelocity = Mathf.Clamp(error / Mathf.Max(Time.deltaTime, 0.0001f), -12f, 12f);
+        Controller.Move(new Vector3(0f, _verticalVelocity * Time.deltaTime, 0f));
+        if (Mathf.Abs(error) < 0.01f)
+            _verticalVelocity = 0f;
     }
 }

@@ -1,0 +1,81 @@
+﻿C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:34: public Color silhouetteColor = new Color(0.015f, 0.015f, 0.02f, 1f);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:48: public Color treeLetterColor = new Color(0.2f, 0.85f, 0.25f, 1f);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:64: private readonly Dictionary<Material, Material> _seeThroughMats = new Dictionary<Material, Material>();
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:66: private MaterialPropertyBlock _oneBlock;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:354: MaterialPropertyBlock block, UnityEngine.Rendering.ShadowCastingMode shadows)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:367: if (_oneBlock == null) _oneBlock = new MaterialPropertyBlock();
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:372: Color c = new Color(0.015f, 0.015f, 0.02f, alpha);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:373: _oneBlock.SetColor("_Color", c);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:374: _oneBlock.SetColor("_BaseColor", c);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:378: MaterialPropertyBlock block, UnityEngine.Rendering.ShadowCastingMode shadows, bool ghost)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:384: if (part.mesh == null || part.material == null) continue;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:385: Material mat = part.material;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:388: var swapped = SeeThroughOf(part.material);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:404: MaterialPropertyBlock block, UnityEngine.Rendering.ShadowCastingMode shadows, bool ghost)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:410: if (part.mesh == null || part.material == null) continue;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:411: Material mat = part.material;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:414: var swapped = SeeThroughOf(part.material);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:423: private Material SeeThroughOf(Material src)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:429: _seeThroughShader = Shader.Find("Nature/TreeSeeThrough");
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:436: var m = new Material(_seeThroughShader);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:439: Color c = new Color(0.015f, 0.015f, 0.02f, seeThroughAlpha);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:440: m.SetColor(BaseColorId, c);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NatureRenderer.cs:445: private void DrawList(Mesh mesh, Material mat, MaterialPropertyBlock block,
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:20: public Material grassMaterial;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:116: private MaterialPropertyBlock _block;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:150: if (grassMaterial == null)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:152: Debug.LogWarning("GrassField: нет grassMaterial — импортируйте Dynamic Grass FX и перетащите материал.");
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:189: if (grassMaterial == null) return;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:243: EnsureMaterial();
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:249: void EnsureMaterial()
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:251: if (grassMaterial != null && grassMaterial.shader != null && grassMaterial.shader.name == "Nature/GrassStrip")
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:253: var sh = Shader.Find("Nature/GrassStrip");
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:255: grassMaterial = new Material(sh) { name = "GrassStrip" };
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:256: var px = Shader.Find("ProPixelizer/SRP/PixelizedWithOutline");
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:257: if (px != null && grassMaterial.HasProperty("_PixelSize"))
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:258: grassMaterial.SetFloat("_PixelSize", 2f);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:263: if (!_prepared || grassMaterial == null) return;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:395: mesh.SetColors(_cols);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:404: mr.sharedMaterial = grassMaterial;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:422: var col = new Color(shade, shade, shade, 1f);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:621: if (_block == null) _block = new MaterialPropertyBlock();
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:622: _block.SetFloat("_CenterDensity", centerBlades);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:623: _block.SetFloat("_EdgeDensity", edgeBlades);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:624: _block.SetFloat("_BladeHeight", bladeHeight);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:625: _block.SetFloat("_BladeWidth", bladeWidth);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:626: _block.SetFloat("_ScreenPad", screenPad);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:627: _block.SetFloat("_Width", stripWidth);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:628: _block.SetColor("_Color", new Color(0.28f, 0.42f, 0.18f, 1f));
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:629: _block.SetColor("_TipColor", new Color(0.22f, 0.42f, 0.16f, 1f));
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:630: _block.SetFloat("_Brightness", 0.62f);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:631: _block.SetFloat("_WindStrength", windStrength);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:632: _block.SetFloat("_WindSpeed", windSpeed);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:633: _block.SetFloat("_PushRadius", pushRadius);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:634: _block.SetFloat("_PushStrength", pushStrength);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:635: _block.SetFloat("_PixelSteps", pixelSteps);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:636: _block.SetFloat("_ColorLevels", colorLevels);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:647: _block.SetVector("_PlayerPos", p);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:648: _block.SetFloat("_DrawRadius", Mathf.Max(drawRadius, 16f));
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:649: _block.SetVectorArray("_PushStamps", _stamps);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:650: _block.SetVectorArray("_PushDirs", _dirs);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\GrassField.cs:792: return new Color(o, o, o, 1f);
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:25: public Material material;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:63: [HideInInspector] public MaterialPropertyBlock propertyBlock;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:71: public Material material;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:243: Debug.LogWarning($"NaturePlacement: '{layer.name}/{v.name}' — нет частей mesh/material, пропуск.");
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:246: v.propertyBlock = new MaterialPropertyBlock();
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:975: sb.Append(" mat=").Append(v.material != null ? v.material.name : "null");
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1074: if (v.parts.Count == 0 && v.mesh != null && v.material != null)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1075: v.parts.Add(new MeshPart { mesh = v.mesh, material = v.material, localToRoot = Matrix4x4.identity, submesh = 0 });
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1077: if (v.parts.Count == 0 && v.sprite != null && v.material != null)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1080: v.parts.Add(new MeshPart { mesh = v.resolvedMesh, material = v.material, localToRoot = Matrix4x4.identity, submesh = 0 });
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1086: if (p.mesh == null || p.material == null)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1092: if (v.material == null) v.material = v.parts[0].material;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1132: var mats = r.sharedMaterials;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1136: Material mat = null;
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1143: material = mat,
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\NaturePlacement.cs:1150: private static void EnsureInstancing(Material mat)
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\Leshiy.cs:123: if (grass.grassMaterial == null || grass.grassMaterial.shader == null
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\Leshiy.cs:124: || grass.grassMaterial.shader.name != "Nature/GrassStrip")
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\Leshiy.cs:126: var sh = Shader.Find("Nature/GrassStrip");
+C:\Users\XPC\Alan Fury\Assets\Alan_Fury\Map\Forest\Leshiy.cs:127: if (sh != null) grass.grassMaterial = new Material(sh) { name = "GrassStrip" };

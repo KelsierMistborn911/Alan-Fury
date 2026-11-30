@@ -57,6 +57,8 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     private float MeleeRange => CombatRangeTable.Default.Outer(CombatRange.Mid);
     private float SpecialReach => combat != null ? combat.special.range : CombatRangeTable.Default.Outer(CombatRange.Special);
     private float JumpRange => combat != null ? combat.jumpLeapDistance : 6f;
+    // Клинч (вплотную): внешний край пояса Clinch из линейки.
+    private float ClinchRange => CombatRangeTable.Default.Outer(CombatRange.Clinch);
 
     [Header("Заход не спереди (для второго)")]
     [Tooltip("На сколько метров позади игрока целиться второму волку.")]
@@ -133,6 +135,28 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     [Tooltip("Сколько стамины стоит уворот. Пока волк не в ярости, этот запас не тратится на удары.")]
     public float dodgeStaminaCost = 12f;
 
+    [Header("Настроение: ярость / трусость")]
+    [Tooltip("Яростный волк уворачивается? По умолчанию НЕТ: ярость не уворачивается вообще, лезет в клинч.")]
+    public bool rageCanDodge = false;
+    [Tooltip("Ярость: на каком расстоянии от игрока стоит между ударами, как доля клинча (CombatRangeTable.clinch). 0.9 = почти вплотную.")]
+    [Range(0.3f, 1.5f)] public float rageClinchStand = 0.9f;
+    [Tooltip("Трусливый: пауза между «бросками желания ударить» (сек). Больше — бьёт реже.")]
+    public float skittishRollInterval = 2f;
+    [Tooltip("Трусливый: сколько секунд идёт к удару после того, как решил бить (в это время не отступает от игрока).")]
+    public float skittishCommitTime = 1.5f;
+
+    [Header("Токен фронта: волк без токена")]
+    [Tooltip("Волк без токена фронта не лезет вплотную и не стоит рядом: держит кольцо (SafeDistance), а при сближении отходит. " +
+             "Внеочередной удар (один свип с края досягаемости, без укуса/прыжка/хватки, потом сразу отход) разрешён, только если включено.")]
+    public bool outOfTurnAttacks = true;
+    [Tooltip("Внеочередной удар только когда есть возможность: игрок только что отмахал (окно opportunityWindow) ИЛИ волк заходит со спины " +
+             "(угол от взгляда игрока ≥ specialBehindAngle).")]
+    public bool outOfTurnNeedsOpening = true;
+    [Tooltip("Пауза между внеочередными ударами одного волка (сек).")]
+    public float outOfTurnCooldown = 4f;
+    [Tooltip("Решил бить вне очереди — столько секунд идёт к удару и не отходит (сек).")]
+    public float outOfTurnCommitTime = 1.5f;
+
     [Header("Реакция на игрока (опаска замаха / уворот)")]
     [Tooltip("Запас к длине оружия игрока: реагируем на замах/удар ближе (длина оружия + запас) м.")]
     public float threatRangeMargin = 2f;
@@ -167,6 +191,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
 
     // ---- состояние роли/токена ----
     private WerewolfPackManager.PackRole _role = WerewolfPackManager.PackRole.Idle;
+    public WerewolfPackManager.PackRole CurrentRole => _role;
     private bool _avoidFront;
     private bool _hasToken;
 
@@ -194,6 +219,10 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     private bool _wasClinging;
     private float _maneuverHold;
     private Vector3 _arcTarget;
+    private float _nextRollTime;         // трусливый: когда можно снова решать «бить»
+    private float _attackCommitUntil;    // трусливый / внеочередной удар: решил бить — до этого момента не отступает
+    private float _nextOutOfTurnTime;    // когда снова можно внеочередной удар
+    private bool _seriesActive;          // с токеном: первый удар серии нанесён, серия идёт
 
     private WerewolfPackManager _manager;
 
@@ -203,13 +232,23 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     public float HealthPercent => stats != null ? stats.HealthPercent : 1f;
     public float Fear01 => stats != null ? stats.Fear01 : 0f;
 
+    /// <summary>Держит токен и в середине серии ударов — менеджер не отбирает токен посреди серии.</summary>
+    public bool IsMidSeries => _hasToken && _seriesActive;
+
+    // Право фронта: свой токен (или заход «не спереди» — у орбиты). Без него — только кольцо.
+    private bool HasFrontRight => _hasToken || _avoidFront;
+    // Нет токена (трусливый живёт по своим правилам, у него отдельная ветка).
+    private bool IsTokenless => CurrentMood != WerewolfStats.CombatMood.Skittish && !HasFrontRight;
+
     public bool CanRotateRole =>
         IsAlive
+        && !IsMidSeries
         && (combat == null || !combat.IsClinging)
         && (combat == null || !combat.IsBusy || _role == WerewolfPackManager.PackRole.Orbit);
 
     public void SetRole(WerewolfPackManager.PackRole role, bool avoidFront)
     {
+        _seriesActive = false;
         _role = role;
         _avoidFront = avoidFront;
 
@@ -301,22 +340,51 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         if (stats != null) stats.OnDeath -= HandleDeath;
     }
 
-    // Смерть: гасим мозги и бой, тело остаётся лежать. Анимацию играет клип VDEATH по триггеру Death.
-    // Локомоция остаётся включённой — она держит гравитацию и дотормаживает тело.
+    // Смерть (единая точка для обычного волка): гасим мозги, бой и движение, тело остаётся лежать.
+    // Анимацию играет клип VDEATH по триггеру Death.
+    // Локомоция и CharacterController остаются включёнными — гравитация держит тело на земле,
+    // но StopForDeath() обнуляет скорость и запрещает новые MoveTo/Leap.
+    // Альфа сюда не попадает (у неё нет AttackBrain): она убегает и исчезает через WerewolfAlphaStalker.BeginVanish.
     private void HandleDeath()
     {
+        // 1) Убрать из стаи и освободить слот.
         if (_manager != null) { _manager.Unregister(this); _manager = null; }
-        if (combat != null) combat.enabled = false;
+
+        // 2) Оборвать удар/замах/хватку ДО выключения боя.
+        if (combat != null)
+        {
+            combat.CancelAll();
+            combat.enabled = false;
+        }
+
+        // 3) Выключить всё, что принимает решения или реагирует (только то, что есть на объекте).
         if (surroundBrain != null) surroundBrain.enabled = false;
-        var stalker = GetComponent<WerewolfAlphaStalker>();
-        if (stalker != null) stalker.enabled = false;
+        DisableIfPresent<WerewolfBrain>();
+        DisableIfPresent<WolfDuty>();
+        DisableIfPresent<WerewolfHuntPatrol>();
+        DisableIfPresent<WerewolfInvestigate>();
+        DisableIfPresent<WerewolfHowl>();
+        DisableIfPresent<WerewolfAlphaStalker>();
+        DisableIfPresent<NpcPerception>();
+        DisableIfPresent<WindupIndicator>();
         enabled = false;
 
-        if (locomotion != null) locomotion.PlayDeath();
+        // 4) Остановить тело и сыграть смерть.
+        if (locomotion != null)
+        {
+            locomotion.StopForDeath();
+            locomotion.PlayDeath();
+        }
 
         // Заглушка на случай, если клип смерти не подцеплен: кладём тело набок вручную.
         if (layDownOnDeath)
             transform.rotation = Quaternion.Euler(0f, transform.eulerAngles.y, 90f);
+    }
+
+    private void DisableIfPresent<T>() where T : Behaviour
+    {
+        var c = GetComponent<T>();
+        if (c != null) c.enabled = false;
     }
 
     // Свой удар попал → злее (растёт шанс продолжить/множественные атаки — через stats.aggression).
@@ -466,6 +534,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     private void EnterEngage()
     {
         _phase = AttackPhase.Engage;
+        _seriesActive = false;
         switch (CurrentMood)
         {
             case WerewolfStats.CombatMood.Rage:
@@ -485,7 +554,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     {
         float dist = perception.DistanceToPlayer;
         // Слишком далеко от дальнего кольца — снова подход.
-        if (dist > Mathf.Max(JumpRange, ManeuverDistance + 2f)) { _phase = AttackPhase.Approach; return; }
+        if (dist > Mathf.Max(JumpRange, ManeuverDistance + 2f)) { _phase = AttackPhase.Approach; _seriesActive = false; return; }
 
         // Опаска: только живая зона / уже идущий удар — отойти. Заряд не считается.
         float threatRange = perception.PlayerWeaponRange + threatRangeMargin;
@@ -503,9 +572,14 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         // Готов бить → с дальнего скачок/подход, с ближнего — удар. Не ждёт игрока.
         if (MayAttackNow(dist))
         {
+            bool outOfTurn = IsTokenless;
             if (TryAttackByDistance(dist))
             {
                 _sectorTimer = 0f;
+                _attackCommitUntil = 0f;
+                // Внеочередной удар — ровно один, потом сразу отход на кольцо. С токеном — серия.
+                if (outOfTurn) { _nextOutOfTurnTime = Time.time + outOfTurnCooldown; _hitsLeft = 0; }
+                else _seriesActive = true;
                 if (_hitsLeft != int.MaxValue) _hitsLeft--;
                 if (_hitsLeft <= 0) EnterRetreat();
                 else EnterArc();
@@ -531,25 +605,56 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         // Под уже идущим ударом — только Rage или окно после него. Заряд не блокирует.
         if (playerBusy && !opportunity && mood != WerewolfStats.CombatMood.Rage) return false;
 
+        // Уже решил бить (трусливый / внеочередной) — не упирается в сектор, иначе решит и тут же отступит.
+        bool committed = Time.time < _attackCommitUntil;
         // Skittish/Tense: сектор как мягкий гейт.
-        if (mood == WerewolfStats.CombatMood.Tense && _sectorTimer < sectorHoldTime * 0.5f) return false;
-        if (mood == WerewolfStats.CombatMood.Skittish && _sectorTimer < sectorHoldTime * 0.35f && !opportunity)
+        if (mood == WerewolfStats.CombatMood.Tense && !committed && _sectorTimer < sectorHoldTime * 0.5f) return false;
+        if (mood == WerewolfStats.CombatMood.Skittish && !committed
+            && _sectorTimer < sectorHoldTime * 0.35f && !opportunity)
             return false;
 
-        // Токен фронта (фланкер без токена; Skittish тоже может без токена — бьёт сбоку/сзади).
-        if (mood != WerewolfStats.CombatMood.Skittish && !_avoidFront && !_hasToken) return false;
+        // Токен фронта. Без токена (кроме трусливого и орбиты) — только внеочередной удар, если есть возможность.
+        bool outOfTurn = IsTokenless;
+        if (outOfTurn && !committed && !CanAttackOutOfTurn(opportunity)) return false;
 
         if (_reserveDodge && stats != null &&
             !stats.HasEnough(AttackCostFor(dist) + dodgeStaminaCost)) return false;
+
+        // Трусливый бросает «желание ударить» редко (раз в skittishRollInterval), а не каждый кадр,
+        // и после удачного броска несколько секунд идёт к удару (committed).
+        if (mood == WerewolfStats.CombatMood.Skittish && !committed)
+        {
+            if (Time.time < _nextRollTime) return false;
+        }
 
         float chance = MoodAttackChance(mood);
         bool frontal = perception.AngleFromPlayerGaze < 50f;
         if (frontal && mood == WerewolfStats.CombatMood.Skittish) chance *= 0.4f;
         if (frontal && mood == WerewolfStats.CombatMood.Tense) chance *= 0.7f;
         if (opportunity) chance = Mathf.Max(chance, 0.75f);
-        if (Random.value > Mathf.Clamp01(chance)) return false;
+        if (!committed && Random.value > Mathf.Clamp01(chance))
+        {
+            if (mood == WerewolfStats.CombatMood.Skittish) _nextRollTime = Time.time + skittishRollInterval;
+            return false;
+        }
+        if (!committed && mood == WerewolfStats.CombatMood.Skittish)
+            _attackCommitUntil = Time.time + skittishCommitTime;
+        else if (!committed && outOfTurn)
+            _attackCommitUntil = Time.time + outOfTurnCommitTime;
 
         return true;
+    }
+
+    // Внеочередной удар без токена: не чаще outOfTurnCooldown, хватает стамины на свип,
+    // и есть возможность — игрок только что отмахал или волк заходит со спины.
+    private bool CanAttackOutOfTurn(bool opportunity)
+    {
+        if (!outOfTurnAttacks) return false;
+        if (Time.time < _nextOutOfTurnTime) return false;
+        if (combat == null || stats == null || !stats.HasEnough(combat.swipe.staminaCost)) return false;
+        if (!outOfTurnNeedsOpening) return true;
+        bool behind = perception.AngleFromPlayerGaze >= specialBehindAngle;
+        return opportunity || behind;
     }
 
     private static float MoodAttackChance(WerewolfStats.CombatMood mood)
@@ -586,8 +691,20 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         Vector3 p = perception.PlayerPos;
         bool grab = perception.DistanceToPlayer > MeleeRange;
         Vector3 land = grab ? StrikeStandPoint() : CommitLandingPoint();
+        // Ярость рвётся в клинч: встаёт вплотную к игроку, а не на край досягаемости.
+        if (CurrentMood == WerewolfStats.CombatMood.Rage && HasFrontRight) land = ClinchStandPoint();
         locomotion.MoveTo(land + SeparationOffset(), runSpeed, dt);
         if (locomotion.IsBiped) locomotion.FaceTowards(p, dt);
+    }
+
+    /// <summary>Точка вплотную к игроку (клинч) на линии «игрок → волк». Для ярости.</summary>
+    private Vector3 ClinchStandPoint()
+    {
+        Vector3 p = perception.PlayerPos;
+        Vector3 outward = transform.position - p; outward.y = 0f;
+        if (outward.sqrMagnitude < 1e-4f) outward = -perception.PlayerForwardFlat;
+        outward.Normalize();
+        return p + outward * (ClinchRange * rageClinchStand);
     }
 
     /// <summary>Край досягаемости, не центр игрока.</summary>
@@ -620,6 +737,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     // Маневр на дальнем кольце: separation + лёгкий обход, без жёсткой точки.
     private void LooseFlank(float dt)
     {
+        if (RingBackOff(dt)) return;
         Vector3 p = perception.PlayerPos;
         Vector3 outward = transform.position - p; outward.y = 0f;
         if (outward.sqrMagnitude < 1e-4f) outward = -perception.PlayerForwardFlat;
@@ -661,11 +779,15 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         outward.Normalize();
         float sign = Random.value > 0.5f ? 1f : -1f;
         Quaternion rot = Quaternion.AngleAxis(arcDegrees * sign, Vector3.up);
-        _arcTarget = p + rot * outward * MeleeRange + SeparationOffset();
+        float arcRange = CurrentMood == WerewolfStats.CombatMood.Rage && HasFrontRight ? ClinchRange * rageClinchStand : MeleeRange;
+        _arcTarget = p + rot * outward * arcRange + SeparationOffset();
     }
 
     private void TickArc(float dt)
     {
+        // Потерял токен посреди серии — не доигрывает вплотную, уходит на кольцо (начатый удар/хватка уже доиграны).
+        if (IsTokenless && Time.time >= _attackCommitUntil) { EnterRetreat(); return; }
+
         locomotion.MoveTo(_arcTarget, walkSpeed, dt);
         if (locomotion.IsBiped) locomotion.FaceTowards(perception.PlayerPos, dt);
         Vector3 d = _arcTarget - transform.position; d.y = 0f;
@@ -678,16 +800,53 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         // Напуган — не лезет бить вообще, какой бы ни была агрессия.
         if (TooScaredToAttack) return false;
 
+        var mood = CurrentMood;
+        if (mood == WerewolfStats.CombatMood.Rage && HasFrontRight) return TryRageClinchAttack(dist);
+        // Без клинча: трусливый и любой волк без токена бьют только свипом с края досягаемости.
+        bool skittish = mood == WerewolfStats.CombatMood.Skittish || !HasFrontRight;
+
         bool behind = perception.AngleFromPlayerGaze >= specialBehindAngle;
 
         // Сзади в упоре — укус за ногу. Дальше special не берём: надо подойти.
-        if (behind && dist <= SpecialReach && combat.TrySpecial())
+        // Трусливый не кусает и не хватает (клинч ему запрещён).
+        if (!skittish && behind && dist <= SpecialReach && combat.TrySpecial())
             return true;
 
         if (dist <= MeleeRange) return combat.TrySwipe();
+        // Трусливый не прыгает (прыжок = приземление на игрока и хватка): бьёт только свипом с края досягаемости.
+        if (skittish) return false;
         // Дальше Mid — прыжок с разрешения стаи.
         if (_manager != null && !_manager.RequestJump(perception)) return false;
         return combat.TryJump();
+    }
+
+    // Ярость: бьёт вплотную. Укус (special) в упоре → прыжок-хватка (цепляется, грызёт) → свип. Стамину под уворот не бережёт.
+    private bool TryRageClinchAttack(float dist)
+    {
+        if (dist <= SpecialReach && combat.TrySpecial()) return true;
+        if (dist <= JumpRange && combat.CanStart(WerewolfCombat.AttackKind.Jump)
+            && (_manager == null || _manager.RequestJump(perception))
+            && combat.TryJump())
+            return true;
+        if (dist <= MeleeRange) return combat.TrySwipe();
+        return false;
+    }
+
+    // Трусливый и волк без токена: игрок ближе безопасной дистанции — отступает на кольцо
+    // (бегом; без стамины на уворот — шагом). Пока решил ударить (_attackCommitUntil) — не отступает.
+    private bool RingBackOff(float dt)
+    {
+        if (CurrentMood != WerewolfStats.CombatMood.Skittish && !IsTokenless) return false;
+        if (Time.time < _attackCommitUntil) return false;
+        if (perception.DistanceToPlayer >= SafeDistance) return false;
+
+        Vector3 outward = transform.position - perception.PlayerPos; outward.y = 0f;
+        outward = outward.sqrMagnitude > 1e-4f ? outward.normalized : -perception.PlayerForwardFlat;
+        Vector3 target = perception.PlayerPos + outward * ManeuverDistance + SeparationOffset();
+        bool tired = stats != null && !stats.HasEnough(dodgeStaminaCost);
+        locomotion.MoveTo(target, tired ? walkSpeed : runSpeed, dt);
+        if (locomotion.IsBiped) locomotion.FaceTowards(perception.PlayerPos, dt);
+        return true;
     }
 
     bool PlayerStrikeIncoming()
@@ -717,6 +876,8 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     // Уворот на живую зону / уже идущий удар. Заряд не триггерит. Нет стамины — пропуск.
     private void TryDodge()
     {
+        // Ярость не уворачивается вообще (если не включено rageCanDodge).
+        if (!rageCanDodge && CurrentMood == WerewolfStats.CombatMood.Rage) return;
         if (!CanCommitDodge()) return;
         if (Time.time < _nextDodgeTime) return;
 
@@ -806,6 +967,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
 
     private void EnterRetreat()
     {
+        _seriesActive = false;
         _phase = AttackPhase.Retreat;
         _retreatSideDir = PickSideStepDir();
     }
@@ -912,6 +1074,8 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     {
         _phaseTimer -= dt;
         if (_phaseTimer <= 0f) { _phase = AttackPhase.Approach; return; }
+
+        if (RingBackOff(dt)) return;
 
         Vector3 wp = NextWaypoint(_arcTarget) + SeparationOffset();
         float distGoal = Flat(_arcTarget);
