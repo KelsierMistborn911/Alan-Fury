@@ -150,6 +150,10 @@ public class LocationStream : MonoBehaviour, ICellGround
         }
 
         UpdatePoi();
+        string place = !string.IsNullOrEmpty(HexSpawnRequest.PointName)
+            ? HexSpawnRequest.PointName
+            : CurrentPoi;
+        GameMessages.ArriveAt(place, sessionStart: true);
     }
 
     void EnsureGrid(Vector3 world)

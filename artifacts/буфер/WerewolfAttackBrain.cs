@@ -118,6 +118,8 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     public float safetyMargin = 5f;
     [Tooltip("Дальнее кольцо = ближнее × этот множитель. Здесь маневрируют, пока не бьют.")]
     [Range(1.1f, 2f)] public float outerDistanceMult = 1.33f;
+    [Tooltip("Отгон (территория): насколько дальше порога «давит» (drivePressDistance стаи) волк держится от игрока, м.")]
+    public float driveHoldMargin = 1.5f;
     [Tooltip("Высота дуги прыжка-захода с дальнего кольца к игроку.")]
     public float commitLeapArc = 0.85f;
 
@@ -225,6 +227,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     private bool _seriesActive;          // с токеном: первый удар серии нанесён, серия идёт
 
     private WerewolfPackManager _manager;
+    private WerewolfBrain _brain;
 
     // ===================== IPackAgent =====================
     public Transform Transform => transform;
@@ -317,6 +320,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
             gameObject.AddComponent<EnemyPresence>();
         if (GetComponent<WerewolfBrain>() == null)
             gameObject.AddComponent<WerewolfBrain>();
+        _brain = GetComponent<WerewolfBrain>();
 
         _manager = WerewolfPackManager.Instance;
         if (_manager != null)
@@ -489,6 +493,14 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         // Идёт своя атака — движение/мозг ждут, фазу ведёт Combat/локомоция.
         if (busy) return;
 
+        // Территория: отгон — теснить к краю, не бить.
+        if (Driving)
+        {
+            _seriesActive = false;
+            DriveHerd(dt);
+            return;
+        }
+
         switch (_phase)
         {
             case AttackPhase.Approach: TickApproach(dt); break;
@@ -596,6 +608,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     /// <summary>Можно ли бить: токен/стамина + шанс от CombatMood.</summary>
     private bool MayAttackNow(float dist)
     {
+        if (Driving) return false;
         var mood = CurrentMood;
         if (mood == WerewolfStats.CombatMood.Fleeish) return false;
 
@@ -732,6 +745,34 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         Vector3 side = Vector3.Cross(Vector3.up, perception.PlayerForwardFlat);
         float sideSign = Vector3.Dot(outward, side) >= 0f ? 1f : -1f;
         return p + (outward * 0.3f + side * sideSign * 0.55f).normalized * (MeleeRange * 0.75f);
+    }
+
+    /// <summary>Отгон по решению альфы: пока игрок сам не напал на этого волка.</summary>
+    private bool Driving => _manager != null && _manager.IsDriving && (_brain == null || !_brain.Provoked);
+
+    /// <summary>Отгон: встать между игроком и логовом (полукругом, с разносом), смотреть на игрока и
+    /// подшагивать, выдавливая его к краю территории. Не бьёт. Игрок подошёл вплотную — «давит» → бой.</summary>
+    private void DriveHerd(float dt)
+    {
+        Vector3 p = perception.PlayerPos;
+        Vector3 toDen = _manager.DenPoint() - p; toDen.y = 0f;
+        if (toDen.sqrMagnitude < 1e-4f) toDen = perception.PlayerForwardFlat;
+        toDen.Normalize();
+
+        Vector3 outward = transform.position - p; outward.y = 0f;
+        if (outward.sqrMagnitude < 1e-4f) outward = toDen;
+        outward.Normalize();
+        // Держимся в полусфере со стороны логова: со спины игрока заходим вбок к логову.
+        Vector3 dir = outward;
+        if (Vector3.Dot(dir, toDen) < 0.3f) dir = (dir + toDen * 1.5f).normalized;
+
+        float hold = Mathf.Max(NearDistance, _manager.drivePressDistance + driveHoldMargin);
+        float dist = perception.DistanceToPlayer;
+        Vector3 target = p + dir * hold + SeparationOffset();
+        locomotion.MoveTo(target, dist > hold + 3f ? runSpeed : walkSpeed, dt);
+        locomotion.FaceTowards(p, dt);
+
+        if (dist < _manager.drivePressDistance) _manager.ReportPressed();
     }
 
     // Маневр на дальнем кольце: separation + лёгкий обход, без жёсткой точки.

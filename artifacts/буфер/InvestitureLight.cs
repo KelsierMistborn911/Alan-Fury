@@ -97,7 +97,10 @@ public class InvestitureLight : MonoBehaviour
         if (wantAbsorb && currentFill > 0.01f && !IsUltActive)
         {
             if (!IsAbsorbing)
+            {
                 _peakLevelDuringAbsorb = CurrentLevel;
+                GameMessages.SubtitleOnce("light", "Свет наполняет вас", 10f);
+            }
             IsAbsorbing = true;
             float take = Mathf.Min(absorbRate * Time.deltaTime, currentFill);
             currentFill -= take;

@@ -60,6 +60,7 @@ public static class HexTypesSetup
         Ensure(Root);
         Ensure(Root + "/Prefabs");
         Ensure(Root + "/Prefabs/Fir");
+        Ensure(Root + "/Prefabs/Props");
         Ensure(Root + "/Materials");
         Ensure(Root + "/Resources");
 
@@ -70,6 +71,10 @@ public static class HexTypesSetup
         var groveMat = MakeMat(Root + "/Materials/FirNeedlesLight.mat", new Color(0.3f, 0.5f, 0.22f));
         var wallMat = MakeMat(Root + "/Materials/HouseWall.mat", new Color(0.72f, 0.58f, 0.4f));
         var roofMat = MakeMat(Root + "/Materials/HouseRoof.mat", new Color(0.45f, 0.22f, 0.16f));
+        // Наполнение: кусты, камни, бурелом. Общие материалы с GPU Instancing, общие примитивные меши Unity.
+        var bushMat = MakeMat(Root + "/Materials/Bush.mat", new Color(0.10f, 0.30f, 0.12f), true);
+        var rockMat = MakeMat(Root + "/Materials/Rock.mat", new Color(0.46f, 0.47f, 0.50f), true);
+        var logMat = MakeMat(Root + "/Materials/Windfall.mat", new Color(0.33f, 0.22f, 0.13f), true);
 
         // Крона ёлки: один меш на все ёлки, сохраняется .asset рядом с префабами.
         var crown = SaveMesh(Root + "/Prefabs/Fir/FirCrown.asset", FirCrownMesh());
@@ -78,37 +83,69 @@ public static class HexTypesSetup
         var firForest = MakeFir(Root + "/Prefabs/Fir/Fir_Forest.prefab", 0.68f, crown, forestMat, trunkMat);
         var firGrove = MakeFir(Root + "/Prefabs/Fir/Fir_Grove.prefab", 0.55f, crown, groveMat, trunkMat);
         var house = MakeHouse(Root + "/Prefabs/Settlement/House.prefab", wallMat, roofMat);
+        // Один рендерер на объект. Ниже ёлок (0.55–0.8): куст ≈0.2, камень ≈0.1, бревно лежит.
+        var bush = MakeProp(Root + "/Prefabs/Props/Bush.prefab", "Bush", PrimitiveType.Sphere,
+            new Vector3(0.30f, 0.20f, 0.30f), new Vector3(0f, 0.07f, 0f), Vector3.zero, bushMat);
+        var rockRound = MakeProp(Root + "/Prefabs/Props/Rock_Round.prefab", "Rock_Round", PrimitiveType.Sphere,
+            new Vector3(0.17f, 0.11f, 0.15f), new Vector3(0f, 0.035f, 0f), Vector3.zero, rockMat);
+        var rockBlock = MakeProp(Root + "/Prefabs/Props/Rock_Block.prefab", "Rock_Block", PrimitiveType.Cube,
+            new Vector3(0.15f, 0.10f, 0.12f), new Vector3(0f, 0.04f, 0f), new Vector3(0f, 25f, 4f), rockMat);
+        // Цилиндр Unity высотой 2: scale.y 0.17 → длина 0.34. Лежит на боку (поворот по Z), HexContent крутит по Y.
+        var windfall = MakeProp(Root + "/Prefabs/Props/Windfall.prefab", "Windfall", PrimitiveType.Cylinder,
+            new Vector3(0.055f, 0.17f, 0.055f), new Vector3(0f, 0.03f, 0f), new Vector3(0f, 0f, 90f), logMat);
 
         // Количество ёлок на гекс: чаща / тёмный лес ≈10, лес 4–6, роща 1–3.
-        // Поляна, храм, погост, болото — без записи в типах → на гексе ничего.
+        // Кусты 6–10 (чаща, темный лес, пуща), 2–4 (лес), 0–1 (роща). Камни: чаща/пуща 1–3, болото 2–4, лес и темный лес 0–1.
+        // Бурелом 1–2: только чаща и темный лес. Новые слоты стоят ПОСЛЕ ёлок — раскладка ёлок (Random по сиду гекса) не меняется.
+        // Поляна, храм, погост — без записи в типах → на гексе ничего. Болото: только камни, вид и высота гекса не меняются.
         // Разброс — до 0.68 радиуса гекса (семёрка малых призм), отступ от дороги и маркера — в RegionHexMap.
         var thicket = MakeHex("Thicket", "чаща", 0.12f, new[]
         {
-            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.04f, 0.68f)
+            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.04f, 0.68f),
+            Place("кусты", bush, null, 6, 10, 0.8f, 1.25f, 0.04f, 0.7f),
+            Place("камни", rockRound, null, 1, 2, 0.8f, 1.3f, 0.04f, 0.7f),
+            Place("камни", rockBlock, null, 0, 1, 0.8f, 1.3f, 0.04f, 0.7f),
+            Place("бурелом", windfall, null, 1, 2, 0.85f, 1.2f, 0.1f, 0.7f)
         });
         var darkForest = MakeHex("DarkForest", "темный лес", 0.12f, new[]
         {
-            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.04f, 0.68f)
+            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.04f, 0.68f),
+            Place("кусты", bush, null, 6, 10, 0.8f, 1.25f, 0.04f, 0.7f),
+            Place("бурелом", windfall, null, 1, 2, 0.85f, 1.2f, 0.1f, 0.7f),
+            Place("камни", rockRound, null, 0, 1, 0.8f, 1.3f, 0.04f, 0.7f)
         });
         // Воющая пуща — единственный гекс «темного леса» (тип гекса = название места). Центр с маркером свободен.
         var howling = MakeHex("Howling", "Воющая пуща", 0.12f, new[]
         {
-            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.2f, 0.68f)
+            Place("ёлки", firDark, null, 9, 11, 0.85f, 1.15f, 0.2f, 0.68f),
+            Place("кусты", bush, null, 6, 10, 0.8f, 1.25f, 0.2f, 0.7f),
+            Place("камни", rockRound, null, 1, 2, 0.8f, 1.3f, 0.2f, 0.7f),
+            Place("камни", rockBlock, null, 0, 1, 0.8f, 1.3f, 0.2f, 0.7f)
         });
         var forest = MakeHex("Forest", "лес", 0.14f, new[]
         {
             Place("ёлки", firForest, null, 4, 6, 0.85f, 1.15f, 0.05f, 0.65f),
-            Place("трава", null, null, 6, 12, 0.7f, 1.1f, 0f, 1f, flat: true)
+            Place("трава", null, null, 6, 12, 0.7f, 1.1f, 0f, 1f, flat: true),
+            Place("кусты", bush, null, 2, 4, 0.8f, 1.25f, 0.05f, 0.68f),
+            Place("камни", rockRound, null, 0, 1, 0.8f, 1.3f, 0.05f, 0.68f)
         });
         var grove = MakeHex("Grove", "роща", 0.18f, new[]
         {
             Place("ёлки", firGrove, null, 1, 3, 0.85f, 1.1f, 0.08f, 0.62f),
-            Place("трава", null, null, 4, 8, 0.7f, 1f, 0f, 1f, flat: true)
+            Place("трава", null, null, 4, 8, 0.7f, 1f, 0f, 1f, flat: true),
+            Place("кусты", bush, null, 0, 1, 0.8f, 1.2f, 0.08f, 0.65f)
         });
         var town = MakeHex("Settlement", "населенный пункт", 0.12f, new[]
         {
             Place("дома", house, null, 5, 7, 0.9f, 1.15f, 0.12f, 0.72f),
             Place("лужа", null, null, 1, 2, 0.8f, 1.2f, 0.15f, 0.8f, flat: true)
+        });
+
+        // Болото: раньше записи не было (на гексе только маркер). Теперь только камни; призмы и высоту рисует RegionHexMap как раньше.
+        var swamp = MakeHex("Swamp", "болото", 0.14f, new[]
+        {
+            Place("камни", rockRound, null, 1, 2, 0.8f, 1.3f, 0.15f, 0.75f),
+            Place("камни", rockBlock, null, 1, 2, 0.8f, 1.3f, 0.15f, 0.75f)
         });
 
         var asset = AssetDatabase.LoadAssetAtPath<HexTypes>(AssetPath);
@@ -124,7 +161,8 @@ public static class HexTypesSetup
             Entry("Воющая пуща", howling),
             Entry("лес", forest),
             Entry("роща", grove),
-            Entry("населенный пункт", town)
+            Entry("населенный пункт", town),
+            Entry("болото", swamp)
         };
         EditorUtility.SetDirty(asset);
         AssetDatabase.SaveAssets();
@@ -141,7 +179,7 @@ public static class HexTypesSetup
         }
         EditorUtility.FocusProjectWindow();
         Selection.activeObject = asset;
-        Debug.Log("HexTypes: " + AssetPath + " + Prefabs/Fir, Thicket, DarkForest, Howling, Forest, Grove, Settlement");
+        Debug.Log("HexTypes: " + AssetPath + " + Prefabs/Fir, Props, Thicket, DarkForest, Howling, Forest, Grove, Settlement, Swamp");
     }
 
     static HexTypeEntry Entry(string kind, GameObject prefab)
@@ -179,6 +217,24 @@ public static class HexTypesSetup
         content.places = new List<HexPlace>(places);
 
         string path = dir + "/Hex_" + folder + ".prefab";
+        var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
+        Object.DestroyImmediate(root);
+        return prefab;
+    }
+
+    /// <summary>Простой объект на один рендерер: примитив Unity (общий меш), общий материал, без коллайдера.</summary>
+    static GameObject MakeProp(string path, string name, PrimitiveType shape, Vector3 scale, Vector3 localPos, Vector3 euler, Material mat)
+    {
+        Ensure(Path.GetDirectoryName(path).Replace('\\', '/'));
+        var root = new GameObject(name);
+        var prim = GameObject.CreatePrimitive(shape);
+        prim.name = "Mesh";
+        prim.transform.SetParent(root.transform, false);
+        prim.transform.localScale = scale;
+        prim.transform.localPosition = localPos;
+        prim.transform.localEulerAngles = euler;
+        prim.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        Object.DestroyImmediate(prim.GetComponent<Collider>());
         var prefab = PrefabUtility.SaveAsPrefabAsset(root, path);
         Object.DestroyImmediate(root);
         return prefab;
@@ -302,7 +358,7 @@ public static class HexTypesSetup
     }
 
     /// <summary>Материал-ассет: копия материала карты (ProPixelizer), иначе URP/Lit, иначе Standard.</summary>
-    static Material MakeMat(string path, Color color)
+    static Material MakeMat(string path, Color color, bool instancing = false)
     {
         var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
         bool isNew = mat == null;
@@ -322,6 +378,7 @@ public static class HexTypesSetup
         if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
         // Свой ID обводки ProPixelizer — контур ёлок/домов отделяется от гекса.
         if (mat.HasProperty("_ID")) mat.SetFloat("_ID", 2f);
+        if (instancing) mat.enableInstancing = true; // только для новых материалов (кусты, камни, бурелом)
         if (isNew) AssetDatabase.CreateAsset(mat, path);
         else EditorUtility.SetDirty(mat);
         return mat;

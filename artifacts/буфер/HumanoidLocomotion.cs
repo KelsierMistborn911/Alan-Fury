@@ -190,6 +190,15 @@ public class HumanoidLocomotion : MonoBehaviour
     public float turnSideKill = 90f;
     [Range(0.2f, 1f)] public float turnRecoverStart = 0.92f;
     [Range(0.2f, 1f)] public float sprintTurnRecoverStart = 0.66f;
+
+    [Header("Занос на обычном беге")]
+    [Tooltip("Время затухания старого импульса при резком развороте на беге (сек).")]
+    public float runTurnInertia = 0.35f;
+    [Tooltip("Время разгона до нормальной скорости бега в новом направлении (сек).")]
+    public float runTurnAccelTime = 0.3f;
+    [Tooltip("Минимальный угол смены направления (град), с которого включается занос.")]
+    public float runTurnMinAngle = 40f;
+
     public float gravity = -20f;
     public float ultSpeedMult = 2f;
     public float ultHoverHeight = 0.5f;
@@ -486,6 +495,8 @@ public class HumanoidLocomotion : MonoBehaviour
     private float _stepDur = 0.0001f;
     private float _stepHopAmt;
     private float _turnRecover = 1f;
+    private bool _runTurnSkid;
+    private float _runTurnSkidTime;
     private float _yawVel;
 
     private Transform LockTarget => Combat != null ? Combat.NearTarget : null;
@@ -1155,6 +1166,7 @@ public class HumanoidLocomotion : MonoBehaviour
             if (_step.IsActive)
                 _step.Cancel();
             _combatStepLock = false;
+            _runTurnSkid = false;
         }
 
         if (_currentGaitLevel == 3 && Resources != null)
@@ -1211,6 +1223,7 @@ public class HumanoidLocomotion : MonoBehaviour
 
         if (_lungeLeft > 0f)
         {
+            _runTurnSkid = false;
             _lungeLeft -= Time.deltaTime;
             Vector3 dashDelta = _velocity * Time.deltaTime;
             if (_altDash)
@@ -1234,7 +1247,9 @@ public class HumanoidLocomotion : MonoBehaviour
 
             _maneuverDir = targetDir;
 
-            Vector3 headingRef = _velocity.sqrMagnitude > 0.25f ? _velocity : _stepDir;
+            Vector3 headingRef = (_runTurnSkid && _stepDir.sqrMagnitude > 0.01f)
+                ? _stepDir
+                : (_velocity.sqrMagnitude > 0.25f ? _velocity : _stepDir);
             float headingErr = headingRef.sqrMagnitude > 0.01f
                 ? Vector3.Angle(headingRef, targetDir)
                 : 0f;
@@ -1255,11 +1270,19 @@ public class HumanoidLocomotion : MonoBehaviour
                         _turnRecover = sprintTurnRecoverStart;
                         float keptSpeed = Mathf.Max(0f, Vector3.Dot(_velocity, targetDir));
                         _velocity = targetDir * keptSpeed * sprintTurnRecoverStart;
+                        _runTurnSkid = false;
+                    }
+                    else if (UsesRunTurnSkid() && headingErr >= runTurnMinAngle)
+                    {
+                        _turnRecover = 1f;
+                        _runTurnSkid = true;
+                        _runTurnSkidTime = 0f;
                     }
                     else
                     {
                         _turnRecover = 1f;
                         _velocity = targetDir * _velocity.magnitude;
+                        _runTurnSkid = false;
                     }
                 }
                 else if (!_step.IsActive)
@@ -1318,18 +1341,36 @@ public class HumanoidLocomotion : MonoBehaviour
 
             Vector3 along = moveDir * Vector3.Dot(_velocity, moveDir);
             Vector3 side = _velocity - along;
-            side = Vector3.MoveTowards(side, Vector3.zero, turnSideKill * Time.deltaTime);
-
-            float rate = isSprinting || targetVelocity.sqrMagnitude < along.sqrMagnitude
-                ? (isSprinting && targetVelocity.sqrMagnitude >= along.sqrMagnitude
-                    ? _currentGait.acceleration
-                    : _currentGait.deceleration)
-                : _currentGait.acceleration;
-            if (isSprinting || targetVelocity.sqrMagnitude < along.sqrMagnitude)
-                along = Vector3.MoveTowards(along, targetVelocity, rate * Time.deltaTime);
+            if (_runTurnSkid && UsesRunTurnSkid())
+            {
+                float dt = Time.deltaTime;
+                float tau = Mathf.Max(0.01f, runTurnInertia);
+                side *= Mathf.Exp(-dt / tau);
+                float accelTime = Mathf.Max(0.01f, runTurnAccelTime);
+                float accel = _currentGait.speed / accelTime;
+                along = Vector3.MoveTowards(along, targetVelocity, accel * dt);
+                _velocity = along + side;
+                _runTurnSkidTime += dt;
+                if ((side.sqrMagnitude < 0.0025f && (along - targetVelocity).sqrMagnitude < 0.05f)
+                    || _runTurnSkidTime > 1f)
+                    _runTurnSkid = false;
+            }
             else
-                along = targetVelocity;
-            _velocity = along + side;
+            {
+                _runTurnSkid = false;
+                side = Vector3.MoveTowards(side, Vector3.zero, turnSideKill * Time.deltaTime);
+
+                float rate = isSprinting || targetVelocity.sqrMagnitude < along.sqrMagnitude
+                    ? (isSprinting && targetVelocity.sqrMagnitude >= along.sqrMagnitude
+                        ? _currentGait.acceleration
+                        : _currentGait.deceleration)
+                    : _currentGait.acceleration;
+                if (isSprinting || targetVelocity.sqrMagnitude < along.sqrMagnitude)
+                    along = Vector3.MoveTowards(along, targetVelocity, rate * Time.deltaTime);
+                else
+                    along = targetVelocity;
+                _velocity = along + side;
+            }
             MoveHorizontal(_velocity * Time.deltaTime);
             _step.Tick(Time.deltaTime);
             if (!_step.IsActive)
@@ -1339,6 +1380,7 @@ public class HumanoidLocomotion : MonoBehaviour
         }
         else if (_step.IsActive)
         {
+            _runTurnSkid = false;
             if (_inCombat || _combatStepLock)
             {
                 float pulse = stepPlantFloor + (1f - stepPlantFloor) * _step.Curve;
@@ -1375,6 +1417,7 @@ public class HumanoidLocomotion : MonoBehaviour
         }
         else
         {
+            _runTurnSkid = false;
             _step.Tick(Time.deltaTime);
             HandleRotation();
 
@@ -1393,6 +1436,19 @@ public class HumanoidLocomotion : MonoBehaviour
         }
 
         ConsumePlanarAssist();
+    }
+
+    /// <summary>
+    /// Занос только у игрока на обычном беге. Скелеты и манекены вешают сам HumanoidLocomotion.
+    /// </summary>
+    bool UsesRunTurnSkid()
+    {
+        return this is PlayerMovement3D
+            && !_inCombat
+            && !IsSneaking
+            && _currentGaitLevel == 2
+            && runTurnInertia > 0f
+            && runTurnAccelTime > 0f;
     }
 
     void ConsumePlanarAssist()

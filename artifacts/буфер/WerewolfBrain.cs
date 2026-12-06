@@ -31,14 +31,29 @@ public class WerewolfBrain : MonoBehaviour
     [Header("Путь")]
     public float pathRepathInterval = 0.4f;
 
+    [Header("Территория: ответ на нападение")]
+    [Tooltip("Сколько секунд волк помнит, что игрок на него напал (ранил или замахнулся рядом). Пока помнит — дерётся в полную силу где угодно.")]
+    public float provokeMemory = 15f;
+    [Tooltip("Запас к дальности оружия игрока (м): замах ближе этого к волку = нападение.")]
+    public float provokeSwingMargin = 1.5f;
+
     public Mode CurrentMode => _mode;
     public bool CombatRequested => _combatRequested;
+    /// <summary>Игрок недавно напал на этого волка — отвечает полноценным боем.</summary>
+    public bool Provoked => Time.time < _provokedUntil;
+    /// <summary>Волк не занимается игроком (не охотник при игроке за краем, или альфа отпустил) — идёт по своим делам.</summary>
+    public bool IgnoringPlayer => _ignoringPlayer;
     public IWerewolfRoute Route => route ?? (IWerewolfRoute)waypointRoute;
 
     private Mode _mode = Mode.None;
     private bool _combatRequested;
     private bool _heraldMission;
     private bool _assembleMission;
+    private float _provokedUntil = -999f;
+    private float _lastHealth = -1f;
+    private bool _ignoringPlayer;
+    private bool _scoutStalkerReady;
+    private bool _wasLocked;
 
     private readonly System.Collections.Generic.List<Vector3> _path = new System.Collections.Generic.List<Vector3>();
     private int _pathIndex;
@@ -87,9 +102,17 @@ public class WerewolfBrain : MonoBehaviour
             if (TickAlphaPackSurround()) return;
         }
         else if (perception != null && perception.IsLocked)
-            RequestCombat();
+        {
+            TickProvoke();
+            if (WantsCombatOnLock()) RequestCombat();
+            else ReleaseCombat();
+        }
         else if (perception != null && !perception.IsLocked)
+        {
+            TickProvoke();
+            _ignoringPlayer = false;
             ReleaseCombat();
+        }
 
         if (_combatRequested)
         {
@@ -125,7 +148,8 @@ public class WerewolfBrain : MonoBehaviour
         if (perception == null) return;
 
         Mode want;
-        if (perception.IsLocked) want = Mode.Stalk;
+        if (perception.IsLocked && _ignoringPlayer) want = Mode.Patrol;
+        else if (perception.IsLocked) want = Mode.Stalk;
         else if (perception.HasCue || (investigate != null && investigate.IsRetreating))
             want = Mode.Investigate;
         else
@@ -175,6 +199,13 @@ public class WerewolfBrain : MonoBehaviour
 
     void ApplyPackSignal(WerewolfHowl.Type type, Vector3 at, float rad)
     {
+        // Территория: за край ходят только охотники — остальные не идут на сигнал снаружи.
+        if (type != WerewolfHowl.Type.Assemble && type != WerewolfHowl.Type.OrderRetreat && !IsSelfAlpha())
+        {
+            var pk = WerewolfPackManager.Instance;
+            if (pk != null && pk.territoryRules && !pk.IsHunter(transform) && !pk.IsInTerritory(at))
+                return;
+        }
         switch (type)
         {
             case WerewolfHowl.Type.Contact:
@@ -345,6 +376,83 @@ public class WerewolfBrain : MonoBehaviour
         if (sb != null && sb.enabled)
             sb.enabled = false;
         return false;
+    }
+
+    // ——— территория ———
+
+    /// <summary>Нападение игрока: волк ранен или игрок замахнулся рядом.</summary>
+    void TickProvoke()
+    {
+        bool locked = perception != null && perception.IsLocked;
+        if (locked && !_wasLocked && !IsSelfAlpha()) GameMessages.SubtitleOnce("spotted", "Вас заметили", 15f);
+        _wasLocked = locked;
+
+        if (_stats != null)
+        {
+            float hp = _stats.Health;
+            if (_lastHealth >= 0f && hp < _lastHealth - 0.01f) Provoke();
+            _lastHealth = hp;
+        }
+        if (perception != null && perception.IsLocked && perception.PlayerIsAttacking
+            && perception.DistanceToPlayer <= perception.PlayerWeaponRange + provokeSwingMargin)
+            Provoke();
+    }
+
+    void Provoke()
+    {
+        bool fresh = !Provoked;
+        _provokedUntil = Time.time + provokeMemory;
+        var pack = WerewolfPackManager.Instance;
+        if (fresh && pack != null) pack.ReportProvoked(transform.position);
+    }
+
+    /// <summary>Решение при lock.
+    /// Напал → бой. Снаружи территории → не нападаем: охотник сталкит, остальные идут по делам.
+    /// Внутри → ждём альфу (следим); бой (отгон или полный) — только по его решению Drive/Fight.</summary>
+    bool WantsCombatOnLock()
+    {
+        _ignoringPlayer = false;
+        var pack = WerewolfPackManager.Instance;
+        if (pack == null || !pack.territoryRules) return true;
+        if (Provoked) return true;
+
+        Vector3 pp = perception != null ? perception.PlayerPos : transform.position;
+        bool inside = pack.PlayerInTerritory || pack.IsInTerritory(pp);
+        bool hunter = pack.IsHunter(transform);
+        var v = pack.Verdict;
+
+        if (!inside)
+        {
+            _ignoringPlayer = !hunter;
+            if (hunter) EnsureScoutStalker();
+            return false;
+        }
+        if (v == WerewolfPackManager.TerritoryVerdict.LetGo)
+        {
+            _ignoringPlayer = true;
+            return false;
+        }
+        if (v == WerewolfPackManager.TerritoryVerdict.Drive || v == WerewolfPackManager.TerritoryVerdict.Fight)
+            return true;
+        // None / Watch / Gather: следим издали, как сталкер.
+        EnsureScoutStalker();
+        return false;
+    }
+
+    /// <summary>Режим сталка как у альфы: рядовым волкам WerewolfAlphaStalker добавляется на лету
+    /// (без исчезновения при смерти). При живых собратьях он держится на stalkMax и смотрит на игрока.</summary>
+    void EnsureScoutStalker()
+    {
+        if (stalker != null || _scoutStalkerReady) return;
+        _scoutStalkerReady = true;
+        stalker = GetComponent<WerewolfAlphaStalker>();
+        if (stalker == null)
+        {
+            stalker = gameObject.AddComponent<WerewolfAlphaStalker>();
+            stalker.vanishOnDeath = false;
+        }
+        stalker.enabled = false;
+        if (_mode == Mode.Stalk) ApplyMode(Mode.Stalk, force: true);
     }
 
     bool IsSelfAlpha()

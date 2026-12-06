@@ -187,6 +187,32 @@ public class WerewolfPackManager : MonoBehaviour
     [Tooltip("Минимальная длительность разбега после срыва (сек).")]
     public float packScatterMinDuration = 4f;
 
+    [Header("Территория (семёрка пущи)")]
+    [Tooltip("Включить правила территории: снаружи охотники только сталкят, внутри — вой → решение альфы (отогнать / собрать / отпустить). Выкл — как раньше: любой lock = бой.")]
+    public bool territoryRules = true;
+    [Tooltip("Сколько колец гексов вокруг центра семёрки считается своей территорией. 1 = центр + 6 соседей.")]
+    public int territoryRings = 1;
+    [Tooltip("Сколько секунд после сигнала (вой Contact) альфа «думает», прежде чем решить. Волки в это время только следят.")]
+    public float alphaDecideDelay = 2f;
+    [Tooltip("Радиус вокруг игрока, в котором альфа считает своих волков, готовых отгонять (м).")]
+    public float gatherRadius = 60f;
+    [Tooltip("Если рядом с игроком меньше стольких волков — альфа сначала собирает группу (вой Assemble).")]
+    public int driveMinWolves = 3;
+    [Tooltip("Сколько секунд идёт сбор группы, потом — отгон.")]
+    public float gatherSeconds = 8f;
+    [Tooltip("Страх стаи (доля 0..1), при котором альфа отпускает игрока (вой OrderRetreat).")]
+    [Range(0f, 1f)] public float letGoFearPercent = 0.6f;
+    [Tooltip("Если живых волков (кроме альфы) меньше — альфа отпускает игрока.")]
+    public int letGoMinWolves = 2;
+    [Tooltip("Сколько секунд после «отпустить» волки не трогают игрока (если он не нападёт).")]
+    public float letGoSeconds = 40f;
+    [Tooltip("Решение забывается, если ни один волк не видит игрока столько секунд.")]
+    public float verdictForgetSeconds = 20f;
+    [Tooltip("Отгон: игрок подошёл к волку ближе этого (м) — «давит», начинается полноценный бой.")]
+    public float drivePressDistance = 4f;
+    [Tooltip("Отгон: игрок дошёл до центрального гекса (логово) — полноценный бой.")]
+    public bool fightWhenPlayerAtDen = true;
+
     [Header("Рана рядом сбивает кураж")]
     [Tooltip("Радиус, в котором соседи видят рану и теряют агрессию (м).")]
     public float woundAggroRadius = 8f;
@@ -506,47 +532,13 @@ public class WerewolfPackManager : MonoBehaviour
         }
         _packSpawned = true;
 
-        bool useAlpha = alphaTransform != null;
-
-        // Центр спавна: логово, иначе альфа, иначе spawnCenter.
-        Vector3 center = den != null
-            ? den.Position
-            : (useAlpha
-                ? alphaTransform.position
-                : (spawnCenter != null ? spawnCenter.position : transform.position));
-
-        // Базовое направление веера: от игрока к альфе (дальняя от игрока сторона).
-        Vector3 baseDir = Vector3.forward;
-        if (useAlpha)
-        {
-            Vector3 fromPlayer = player != null ? (center - player.position) : alphaTransform.forward;
-            fromPlayer.y = 0f;
-            baseDir = fromPlayer.sqrMagnitude > 1e-4f ? fromPlayer.normalized : Vector3.forward;
-        }
-
+        var stream = FindObjectOfType<LocationStream>();
         for (int i = 0; i < spawnCount; i++)
         {
-            Vector3 dir;
-            if (useAlpha)
-            {
-                // Веер ±spawnArcHalfAngle вокруг baseDir — волки выходят из-за альфы.
-                float t = spawnCount > 1 ? i / (float)(spawnCount - 1) : 0.5f;
-                float deg = Mathf.Lerp(-spawnArcHalfAngle, spawnArcHalfAngle, t);
-                dir = Quaternion.AngleAxis(deg, Vector3.up) * baseDir;
-            }
-            else
-            {
-                // Прежнее поведение: полное кольцо вокруг центра.
-                float ang = (360f / Mathf.Max(1, spawnCount)) * i * Mathf.Deg2Rad;
-                dir = new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang));
-            }
-
-            var pos = center + dir * spawnRadius;
-            var stream = FindObjectOfType<LocationStream>();
+            // Разброс по семёрке пущи (центр + шесть соседей).
+            var pos = TerritorySpawnPoint(i);
             if (stream != null)
                 pos.y = stream.HeightAtWorld(pos.x, pos.z) + 1.5f;
-            else
-                pos.y = center.y;
             var wolf = Instantiate(wolfPrefab, pos, Quaternion.identity);
             var cc = wolf.GetComponent<CharacterController>();
             if (cc != null) cc.enabled = false;
@@ -669,6 +661,7 @@ public class WerewolfPackManager : MonoBehaviour
             if (!_packScattering) SwapGroups();
         }
 
+        TickTerritory();
         UpdateFrontToken();
         TickOrbitRotation();
         TickIntel(Time.deltaTime);
@@ -1332,6 +1325,197 @@ public class WerewolfPackManager : MonoBehaviour
         Log("Охота: альфа ответил на Contact.");
     }
 
+    // ===================== Территория: решение альфы =====================
+
+    /// <summary>Что стая делает с игроком на своей территории.
+    /// None — нет контакта; Watch — сигнал подан, альфа думает (все следят);
+    /// Gather — сбор группы к альфе; Drive — окружить и гнать к краю, не убивать;
+    /// Fight — полноценный бой (игрок напал или давит); LetGo — отпустить.</summary>
+    public enum TerritoryVerdict { None, Watch, Gather, Drive, Fight, LetGo }
+
+    private TerritoryVerdict _verdict = TerritoryVerdict.None;
+    private float _verdictUntil;
+    private float _decideAt;
+    private float _lastLockSeen;
+    private float _nextTerritoryTick;
+    private bool _playerInside;
+    private LocationStream _streamCache;
+    private float _nextStreamFind;
+
+    public TerritoryVerdict Verdict => _verdict;
+    /// <summary>Идёт отгон: атакующие окружают и теснят, но не бьют (пока игрок не нападёт / не надавит).</summary>
+    public bool IsDriving => territoryRules && _verdict == TerritoryVerdict.Drive;
+    /// <summary>Игрок сейчас на территории стаи (пересчёт ~4 раза в секунду).</summary>
+    public bool PlayerInTerritory => _playerInside;
+
+    LocationStream Stream
+    {
+        get
+        {
+            if (_streamCache == null && Time.time >= _nextStreamFind)
+            {
+                _nextStreamFind = Time.time + 2f;
+                _streamCache = FindObjectOfType<LocationStream>();
+            }
+            return _streamCache;
+        }
+    }
+
+    /// <summary>Точка внутри территории (центр семёрки + territoryRings колец гексов)?</summary>
+    public bool IsInTerritory(Vector3 world) => TerritoryRing(world) <= Mathf.Max(0, territoryRings);
+
+    /// <summary>Номер кольца гекса от центра семёрки (0 — центр/логово).</summary>
+    public int TerritoryRing(Vector3 world)
+    {
+        int cq, cr;
+        HowlingCenterSmall(out cq, out cr);
+        var stream = Stream;
+        if (stream != null)
+        {
+            Vector2Int h = stream.WorldToHex(world);
+            int dq = h.x - cq, dr = h.y - cr;
+            return (Mathf.Abs(dq) + Mathf.Abs(dr) + Mathf.Abs(dq + dr)) / 2;
+        }
+        // Без стрима: по расстоянию до центра (шаг кольца ≈ √3·размер гекса).
+        Vector3 c = HexCenter(cq, cr);
+        float d = Vector3.Distance(new Vector3(world.x, 0f, world.z), new Vector3(c.x, 0f, c.z));
+        float step = Mathf.Sqrt(3f) * CurrentHexSize();
+        return Mathf.FloorToInt((d + step * 0.5f) / Mathf.Max(1f, step));
+    }
+
+    public bool IsHunter(Transform t) =>
+        t != null && _job.TryGetValue(t, out var j) && j == Occupation.Hunter;
+
+    /// <summary>Сигнал с территории: альфа решит через alphaDecideDelay. Повторный сигнал не сбивает решение.</summary>
+    public void StartTerritoryDecision(Vector3 at)
+    {
+        if (!territoryRules) return;
+        if (_verdict != TerritoryVerdict.None) return;
+        _verdict = TerritoryVerdict.Watch;
+        _decideAt = Time.time + Mathf.Max(0f, alphaDecideDelay);
+        _lastLockSeen = Time.time;
+        EnterAlert();
+        Log($"Территория: сигнал у {at}, альфа решает через {alphaDecideDelay:0.#}с.");
+    }
+
+    /// <summary>Игрок напал на волка на территории → полноценный бой.</summary>
+    public void ReportProvoked(Vector3 at)
+    {
+        if (!territoryRules || !IsInTerritory(at)) return;
+        SetVerdict(TerritoryVerdict.Fight, "игрок напал");
+    }
+
+    /// <summary>Игрок давит на отгоняющего волка → полноценный бой.</summary>
+    public void ReportPressed()
+    {
+        if (_verdict == TerritoryVerdict.Drive) SetVerdict(TerritoryVerdict.Fight, "игрок давит");
+    }
+
+    void SetVerdict(TerritoryVerdict v, string why)
+    {
+        if (_verdict == v) return;
+        var prevVerdict = _verdict;
+        _verdict = v;
+        _lastLockSeen = Time.time;
+        switch (v)
+        {
+            case TerritoryVerdict.Gather:
+                _verdictUntil = Time.time + Mathf.Max(0f, gatherSeconds);
+                BeginHunt();
+                AlphaHowl(WerewolfHowl.Type.Assemble);
+                break;
+            case TerritoryVerdict.Drive:
+            case TerritoryVerdict.Fight:
+                BeginHunt();
+                AlphaHowl(WerewolfHowl.Type.OrderPursue);
+                break;
+            case TerritoryVerdict.LetGo:
+                _verdictUntil = Time.time + Mathf.Max(0f, letGoSeconds);
+                _phase = PackPhase.Patrol;
+                AlphaHowl(WerewolfHowl.Type.OrderRetreat);
+                break;
+            case TerritoryVerdict.None:
+                _phase = PackPhase.Patrol;
+                break;
+        }
+        if (v == TerritoryVerdict.LetGo)
+            GameMessages.Subtitle(prevVerdict == TerritoryVerdict.Drive ? "Отогнали" : "Волки отпустили вас");
+        else if (v == TerritoryVerdict.Drive) GameMessages.Subtitle("Вас теснят");
+        else if (v == TerritoryVerdict.Fight) GameMessages.Subtitle("Стая нападает");
+        Log($"Территория: {v} ({why}).");
+    }
+
+    void AlphaHowl(WerewolfHowl.Type type)
+    {
+        var ah = HowlOn(alphaTransform);
+        if (ah != null) ah.TryEmit(type, ah.transform.position, true);
+    }
+
+    // Альфа решает: мало сил / большой страх → отпустить; рядом мало волков → собрать; иначе → отгонять.
+    void AlphaDecide()
+    {
+        int alive = 0, near = 0;
+        float r2 = gatherRadius * gatherRadius;
+        for (int i = 0; i < _wolves.Count; i++)
+        {
+            var w = _wolves[i];
+            if (w == null || !w.IsAlive || w.Transform == null) continue;
+            if (IsAlphaTransform(w.Transform) || IsRestingBody(w.Transform) || IsDataOnly(w.Transform)) continue;
+            alive++;
+            if (player != null && (w.Transform.position - player.position).sqrMagnitude <= r2) near++;
+        }
+        if (_packScattering || PackFearPercent >= letGoFearPercent || alive < letGoMinWolves)
+            SetVerdict(TerritoryVerdict.LetGo, $"сил мало: {alive}, страх {PackFearPercent:0%}");
+        else if (near < driveMinWolves)
+            SetVerdict(TerritoryVerdict.Gather, $"рядом {near} < {driveMinWolves}");
+        else
+            SetVerdict(TerritoryVerdict.Drive, $"рядом {near}");
+    }
+
+    void TickTerritory()
+    {
+        if (!territoryRules) return;
+        if (Time.time < _nextTerritoryTick) return;
+        _nextTerritoryTick = Time.time + 0.25f;
+
+        _playerInside = player != null && IsInTerritory(player.position);
+
+        bool anyLock = false;
+        for (int i = 0; i < _wolves.Count && !anyLock; i++)
+        {
+            var w = _wolves[i];
+            if (w == null || !w.IsAlive || w.Transform == null || IsAlphaTransform(w.Transform)) continue;
+            var p = w.Transform.GetComponent<NpcPerception>();
+            if (p != null && p.IsLocked) anyLock = true;
+        }
+        if (anyLock) _lastLockSeen = Time.time;
+
+        switch (_verdict)
+        {
+            case TerritoryVerdict.None:
+                // Страховка, если вой Contact не дошёл: волк видит игрока на территории → сигнал.
+                if (anyLock && _playerInside) StartTerritoryDecision(player.position);
+                break;
+            case TerritoryVerdict.Watch:
+                if (Time.time >= _decideAt) AlphaDecide();
+                break;
+            case TerritoryVerdict.Gather:
+                if (Time.time >= _verdictUntil) SetVerdict(TerritoryVerdict.Drive, "группа собрана");
+                break;
+            case TerritoryVerdict.Drive:
+                if (!_playerInside) SetVerdict(TerritoryVerdict.LetGo, "игрок за краем");
+                else if (fightWhenPlayerAtDen && player != null && TerritoryRing(player.position) == 0)
+                    SetVerdict(TerritoryVerdict.Fight, "игрок у логова");
+                break;
+            case TerritoryVerdict.LetGo:
+                if (Time.time >= _verdictUntil) SetVerdict(TerritoryVerdict.None, "отпустили");
+                return;
+        }
+
+        if (_verdict != TerritoryVerdict.None && Time.time - _lastLockSeen > verdictForgetSeconds)
+            SetVerdict(TerritoryVerdict.None, "игрок потерян");
+    }
+
     void EnterAlert()
     {
         if (_phase == PackPhase.Patrol)
@@ -1355,6 +1539,11 @@ public class WerewolfPackManager : MonoBehaviour
             ConsumedTick = _signalSerial
         };
         _hasSignal = true;
+
+        if (player != null && (at - player.position).sqrMagnitude < 200f * 200f
+            && (type == WerewolfHowl.Type.Contact || type == WerewolfHowl.Type.Rally || type == WerewolfHowl.Type.Assemble
+                || type == WerewolfHowl.Type.OrderPursue || type == WerewolfHowl.Type.OrderAttack))
+            GameMessages.SubtitleOnce("howl", "Вой стаи", 10f);
 
         var bank = GetComponent<WerewolfHowl>();
         float range = bank != null && bank.howlRange > 1f ? bank.howlRange : 600f;
@@ -1380,6 +1569,12 @@ public class WerewolfPackManager : MonoBehaviour
 
     void TryAlphaAnswer(WerewolfHowl src, Vector3 at, float range)
     {
+        // Правила территории: снаружи — без охоты (охотники сталкят сами); внутри — решение альфы.
+        if (territoryRules)
+        {
+            if (IsInTerritory(at)) StartTerritoryDecision(at);
+            return;
+        }
         if (_phase == PackPhase.Hunt) return;
         if (src != null && IsAlphaWolf(src))
         {
@@ -1623,46 +1818,99 @@ public class WerewolfPackManager : MonoBehaviour
             _patrolHex.Remove(drop[i]);
         }
 
-        int retinueHave = 0, patrolHave = 0;
+        if (_phase == PackPhase.Hunt)
+        {
+            int retinueHave = 0, patrolHave = 0;
+            for (int i = 0; i < alive.Count; i++)
+            {
+                if (!_job.TryGetValue(alive[i].Transform, out var job)) continue;
+                if (job == Occupation.Retinue) retinueHave++;
+                else if (job == Occupation.Patrol) patrolHave++;
+            }
+
+            int retinueNeed = alive.Count;
+
+            // дырка в свите
+            for (int i = 0; i < alive.Count && retinueHave < retinueNeed; i++)
+            {
+                var t = alive[i].Transform;
+                if (IsAlphaTransform(t) || IsDataOnly(t)) continue;
+                if (_job.ContainsKey(t)) continue;
+                _job[t] = Occupation.Retinue;
+                BindOccupation(t, Occupation.Retinue, 0);
+                retinueHave++;
+            }
+
+            // дырка в патруле
+            for (int i = 0; i < alive.Count && patrolHave < patrolSlots; i++)
+            {
+                var t = alive[i].Transform;
+                if (IsAlphaTransform(t) || IsDataOnly(t) || _job.ContainsKey(t)) continue;
+                if (!PlaceOnPatrol(t, patrolHave)) continue;
+                _job[t] = Occupation.Patrol;
+                _patrolHex[t] = patrolHave;
+                BindOccupation(t, Occupation.Patrol, patrolHave);
+                patrolHave++;
+            }
+
+            // новичок без роли — охотник, альфа тоже
+            for (int i = 0; i < alive.Count; i++)
+            {
+                var t = alive[i].Transform;
+                if (IsDataOnly(t) || _job.ContainsKey(t)) continue;
+                _job[t] = Occupation.Hunter;
+                BindOccupation(t, Occupation.Hunter, 0);
+            }
+            return;
+        }
+
+        // мир: ~20% охотники, остальные свободные
+        var assignable = new System.Collections.Generic.List<Transform>();
         for (int i = 0; i < alive.Count; i++)
         {
-            if (!_job.TryGetValue(alive[i].Transform, out var job)) continue;
-            if (job == Occupation.Retinue) retinueHave++;
-            else if (job == Occupation.Patrol) patrolHave++;
+            var t = alive[i].Transform;
+            if (IsDataOnly(t)) continue;
+            assignable.Add(t);
         }
 
-        int retinueNeed = _phase == PackPhase.Hunt ? alive.Count : retinuePeace;
-
-        // дырка в свите
-        for (int i = 0; i < alive.Count && retinueHave < retinueNeed; i++)
+        int hunterTarget = Mathf.RoundToInt(assignable.Count * 0.2f);
+        var hunters = new System.Collections.Generic.List<Transform>();
+        var others = new System.Collections.Generic.List<Transform>();
+        for (int i = 0; i < assignable.Count; i++)
         {
-            var t = alive[i].Transform;
-            if (IsAlphaTransform(t) || IsDataOnly(t)) continue;
-            if (_job.ContainsKey(t)) continue;
-            _job[t] = Occupation.Retinue;
-            BindOccupation(t, Occupation.Retinue, 0);
-            retinueHave++;
+            var t = assignable[i];
+            if (_job.TryGetValue(t, out var job) && job == Occupation.Hunter)
+                hunters.Add(t);
+            else
+                others.Add(t);
         }
 
-        // дырка в патруле
-        for (int i = 0; i < alive.Count && patrolHave < patrolSlots; i++)
+        while (hunters.Count > hunterTarget && hunters.Count > 0)
         {
-            var t = alive[i].Transform;
-            if (IsAlphaTransform(t) || IsDataOnly(t) || _job.ContainsKey(t)) continue;
-            if (!PlaceOnPatrol(t, patrolHave)) continue;
-            _job[t] = Occupation.Patrol;
-            _patrolHex[t] = patrolHave;
-            BindOccupation(t, Occupation.Patrol, patrolHave);
-            patrolHave++;
+            int last = hunters.Count - 1;
+            others.Add(hunters[last]);
+            hunters.RemoveAt(last);
+        }
+        while (hunters.Count < hunterTarget && others.Count > 0)
+        {
+            int last = others.Count - 1;
+            hunters.Add(others[last]);
+            others.RemoveAt(last);
         }
 
-        // новичок без роли — охотник, альфа тоже
-        for (int i = 0; i < alive.Count; i++)
+        for (int i = 0; i < hunters.Count; i++)
         {
-            var t = alive[i].Transform;
-            if (IsDataOnly(t) || _job.ContainsKey(t)) continue;
+            var t = hunters[i];
             _job[t] = Occupation.Hunter;
+            _patrolHex.Remove(t);
             BindOccupation(t, Occupation.Hunter, 0);
+        }
+        for (int i = 0; i < others.Count; i++)
+        {
+            var t = others[i];
+            _job[t] = Occupation.Free;
+            _patrolHex.Remove(t);
+            BindOccupation(t, Occupation.Free, 0);
         }
     }
 
@@ -2226,6 +2474,25 @@ public class WerewolfPackManager : MonoBehaviour
         HowlingCenterSmall(out cq, out cr);
         var c = HexCenter(cq, cr);
         var o = Random.insideUnitSphere * 70f;
+        o.y = 0f;
+        return c + o;
+    }
+
+    /// <summary>Точка спавна в одном из семи гексов пущи (центр + шесть соседей).</summary>
+    public Vector3 TerritorySpawnPoint(int index)
+    {
+        int cq, cr;
+        HowlingCenterSmall(out cq, out cr);
+        int slot = Mathf.Abs(index) % 7;
+        int q = cq, r = cr;
+        if (slot > 0)
+        {
+            q = cq + _dq[slot - 1];
+            r = cr + _dr[slot - 1];
+        }
+        var c = HexCenter(q, r);
+        float size = CurrentHexSize();
+        var o = Random.insideUnitSphere * (size * 0.4f);
         o.y = 0f;
         return c + o;
     }

@@ -336,13 +336,13 @@ MonoBehaviour:
     stepFrequency: 2.25
     stepHop: 0.04
   run:
-    speed: 7
+    speed: 7.8
     acceleration: 18
     deceleration: 14
     stepDistance: 1.5
     stepDuration: 0.23
     stepFrequency: 2.7
-    stepHop: 0.05
+    stepHop: 0.12
   sprint:
     speed: 12
     acceleration: 12
@@ -439,7 +439,7 @@ MonoBehaviour:
   stepAirSteer: 10
   combatStepAirSteer: 24
   combatRedirectAngle: 26
-  stepPlantFloor: 0.58
+  stepPlantFloor: 0.62
   stepRedirectAngle: 48
   turnSideKill: 90
   turnRecoverStart: 0.62

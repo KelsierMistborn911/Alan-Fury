@@ -64,6 +64,16 @@ public class GrassField : MonoBehaviour
     public int streamCheckEveryNFrames = 45;
     [Tooltip("За сколько метров дальше drawRadius держать сектор.")]
     public float unloadExtra = 25f;
+    [Header("Запекание (бюджет на кадр)")]
+    [Tooltip("Максимум секторов, которые ЗАКАНЧИВАЮТ запекаться за кадр. 0 — без ограничения.")]
+    public int sectorsPerFrame = 1;
+    [Tooltip("Бюджет времени запекания травы за кадр, мс (Stopwatch). Сектор печётся по колонкам и дописывается в следующих кадрах. 0 — без ограничения.")]
+    public float bakeBudgetMs = 4f;
+    [Tooltip("Пока есть непропечённые секторы — проверять стриминг каждые N кадров (1 = каждый кадр).")]
+    public int busyCheckEveryNFrames = 1;
+    [Tooltip("Высота травы: один Raycast на клетку (в центре) вместо Raycast на каждую точку. Поверхность клетки плоская, поэтому результат тот же. " +
+             "false — брать Height клетки без физики (быстрее, но не учитывает CleanSmallTerraces: трава может висеть/тонуть на мелких террасах).")]
+    public bool useRaycastHeight = true;
 
     [Header("Отступ от тени / деревьев")]
     [Tooltip("Круг вокруг якоря дерева, не вырез клетки.")]
@@ -134,6 +144,22 @@ public class GrassField : MonoBehaviour
     private readonly List<Vector2> _tuft = new List<Vector2>(4096);
     private readonly List<Color> _cols = new List<Color>(4096);
 
+    // ---- запекание по кадрам и кэш клеток ----
+    private readonly System.Diagnostics.Stopwatch _sw = new System.Diagnostics.Stopwatch();
+    private bool _busy;
+    private bool _jobActive;
+    private int _jSx, _jSz, _jStamp, _jX0, _jZ0, _jX1, _jZ1, _jSide, _jNx, _jNz, _jIx, _jSteps, _jRays, _jMapOx, _jMapOz;
+    private float _jStep, _jJitter, _jMapX0, _jMapZ0;
+    private double _jMs;
+    private Matrix4x4 _worldToRoot = Matrix4x4.identity;
+    // кэш по клеткам сектора + бордюр 1 клетка (для EdgeSoft). Заполняется лениво, живёт одну запечку.
+    private bool _cActive;
+    private int _cDim, _cX0, _cZ0;
+    private byte[] _cAccept;   // 0 — не считали, 1 — нет, 2 — да
+    private float[] _cOpen;    // NaN — не считали
+    private float[] _cGround;  // NaN — не считали
+    private int _terrainMask;
+
     private void Start()
     {
         TryPrepare();
@@ -152,12 +178,14 @@ public class GrassField : MonoBehaviour
             Debug.LogWarning("GrassField: нет grassMaterial — импортируйте Dynamic Grass FX и перетащите материал.");
             return;
         }
-        UpdateStreaming();
+        UpdateStreaming(true);
     }
 
     [ContextMenu("Clear")]
     public void Clear()
     {
+        AbortJob();
+        _busy = false;
         _toUnload.Clear();
         foreach (var key in _sectors.Keys)
             _toUnload.Add(key);
@@ -189,7 +217,8 @@ public class GrassField : MonoBehaviour
         if (grassMaterial == null) return;
 
         ResolvePlayer();
-        if (Time.frameCount % Mathf.Max(1, streamCheckEveryNFrames) == 0)
+        int every = _busy ? Mathf.Max(1, busyCheckEveryNFrames) : Mathf.Max(1, streamCheckEveryNFrames);
+        if (Time.frameCount % every == 0)
             UpdateStreaming();
 
         if (_renderers.Count == 0) return;
@@ -242,6 +271,7 @@ public class GrassField : MonoBehaviour
         cellKeep = 0.98f;
         EnsureMaterial();
         EnsureRoot();
+        _terrainMask = 0;
         _prepared = true;
         return true;
     }
@@ -260,6 +290,13 @@ public class GrassField : MonoBehaviour
 
     private void UpdateStreaming()
     {
+        UpdateStreaming(false);
+    }
+
+    /// <param name="sync">true — без бюджета (меню Build): запечь все недостающие секторы сразу.</param>
+    private void UpdateStreaming(bool sync)
+    {
+        _busy = false;
         if (!_prepared || grassMaterial == null) return;
         ResolvePlayer();
         if (player == null) return;
@@ -269,19 +306,22 @@ public class GrassField : MonoBehaviour
 
         float sectorWorld = Mathf.Max(0.01f, _sectorSize * _ts);
         int pcx, pcz;
+        float ppx, ppz; // игрок в системе координат сетки секторов (для приоритета)
         if (_stream)
         {
-            pcx = Mathf.FloorToInt(player.position.x / sectorWorld);
-            pcz = Mathf.FloorToInt(player.position.z / sectorWorld);
+            ppx = player.position.x;
+            ppz = player.position.z;
         }
         else
         {
             Vector3 playerLocal = terrainBuilder != null
                 ? terrainBuilder.WorldToMapLocal(player.position)
                 : player.position;
-            pcx = Mathf.FloorToInt((playerLocal.x - _origin.x) / sectorWorld);
-            pcz = Mathf.FloorToInt((playerLocal.z - _origin.z) / sectorWorld);
+            ppx = playerLocal.x - _origin.x;
+            ppz = playerLocal.z - _origin.z;
         }
+        pcx = Mathf.FloorToInt(ppx / sectorWorld);
+        pcz = Mathf.FloorToInt(ppz / sectorWorld);
 
         if (matchTreeRadius && natureRenderer != null)
             drawRadius = natureRenderer.drawRadius;
@@ -289,21 +329,9 @@ public class GrassField : MonoBehaviour
         int loadR = Mathf.Max(1, Mathf.CeilToInt(loadMeters / sectorWorld));
         int unloadR = Mathf.Max(loadR + 1, Mathf.CeilToInt((loadMeters + unloadExtra) / sectorWorld));
 
-        for (int sx = pcx - loadR; sx <= pcx + loadR; sx++)
-        {
-            for (int sz = pcz - loadR; sz <= pcz + loadR; sz++)
-            {
-                if (!_stream && (sx < 0 || sz < 0 || sx * _sectorSize >= _w || sz * _sectorSize >= _d)) continue;
-                var key = new Vector2Int(sx, sz);
-                int stamp = TreeStamp(sx, sz);
-                if (_sectors.TryGetValue(key, out var existing))
-                {
-                    if (existing.treeStamp == stamp) continue;
-                    UnloadSector(key);
-                }
-                BakeSector(sx, sz, stamp);
-            }
-        }
+        // Сектор, который печётся прямо сейчас, ушёл из окна загрузки — бросаем (ничего не утекает: меш ещё не создан).
+        if (_jobActive && (Mathf.Abs(_jSx - pcx) > loadR || Mathf.Abs(_jSz - pcz) > loadR))
+            AbortJob();
 
         _toUnload.Clear();
         foreach (var key in _sectors.Keys)
@@ -313,16 +341,66 @@ public class GrassField : MonoBehaviour
         }
         for (int i = 0; i < _toUnload.Count; i++)
             UnloadSector(_toUnload[i]);
+
+        // Запекание: не больше sectorsPerFrame секторов и bakeBudgetMs за кадр, сначала свой сектор, потом ближайшие.
+        var sw = _sw;
+        sw.Restart();
+        double budget = (sync || bakeBudgetMs <= 0f) ? double.MaxValue : bakeBudgetMs;
+        int maxDone = (sync || sectorsPerFrame <= 0) ? int.MaxValue : sectorsPerFrame;
+        int done = 0;
+        while (true)
+        {
+            if (!_jobActive && !BeginNextSector(pcx, pcz, loadR, ppx, ppz, sectorWorld))
+                return; // очередь пуста — _busy = false
+            if (StepJob(sw, budget))
+            {
+                done++;
+                if (done >= maxDone || sw.Elapsed.TotalMilliseconds >= budget) break;
+            }
+            else break;
+        }
+        _busy = true; // что-то могло остаться — следующая проверка уточнит
     }
 
-    private void BakeSector(int sx, int sz, int treeStamp)
+    /// <summary>Выбирает ближайший сектор без травы (или с устаревшим штампом деревьев) и начинает его запекать.</summary>
+    private bool BeginNextSector(int pcx, int pcz, int loadR, float ppx, float ppz, float sectorWorld)
     {
-        float t0 = Time.realtimeSinceStartup;
-        int x0 = sx * _sectorSize;
-        int z0 = sz * _sectorSize;
-        int x1 = _stream ? x0 + _sectorSize : Mathf.Min(_w, x0 + _sectorSize);
-        int z1 = _stream ? z0 + _sectorSize : Mathf.Min(_d, z0 + _sectorSize);
-        CollectSectorTrees(x0, z0, x1, z1);
+        bool found = false;
+        int bsx = 0, bsz = 0, bstamp = 0, bd2 = 0;
+        float bdm = 0f;
+        for (int sx = pcx - loadR; sx <= pcx + loadR; sx++)
+        {
+            for (int sz = pcz - loadR; sz <= pcz + loadR; sz++)
+            {
+                if (!_stream && (sx < 0 || sz < 0 || sx * _sectorSize >= _w || sz * _sectorSize >= _d)) continue;
+                var key = new Vector2Int(sx, sz);
+                int stamp = TreeStamp(sx, sz);
+                if (_sectors.TryGetValue(key, out var existing) && existing.treeStamp == stamp) continue;
+                int dx = sx - pcx, dz = sz - pcz;
+                int d2 = dx * dx + dz * dz;
+                float cx = (sx + 0.5f) * sectorWorld - ppx;
+                float cz = (sz + 0.5f) * sectorWorld - ppz;
+                float dm = cx * cx + cz * cz;
+                if (!found || d2 < bd2 || (d2 == bd2 && dm < bdm))
+                {
+                    found = true; bsx = sx; bsz = sz; bstamp = stamp; bd2 = d2; bdm = dm;
+                }
+            }
+        }
+        if (!found) return false;
+        BeginJob(bsx, bsz, bstamp);
+        return true;
+    }
+
+    private void BeginJob(int sx, int sz, int treeStamp)
+    {
+        _jobActive = true;
+        _jSx = sx; _jSz = sz; _jStamp = treeStamp;
+        _jX0 = sx * _sectorSize;
+        _jZ0 = sz * _sectorSize;
+        _jX1 = _stream ? _jX0 + _sectorSize : Mathf.Min(_w, _jX0 + _sectorSize);
+        _jZ1 = _stream ? _jZ0 + _sectorSize : Mathf.Min(_d, _jZ0 + _sectorSize);
+        CollectSectorTrees(_jX0, _jZ0, _jX1, _jZ1);
 
         _verts.Clear();
         _tris.Clear();
@@ -331,58 +409,135 @@ public class GrassField : MonoBehaviour
         _cols.Clear();
 
         // непрерывная сетка на весь сектор: шаг от stripsPerCell, точки только в клетках с травой
-        int side = Mathf.Max(2, Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1, stripsPerCell))));
-        float step = _ts / side;
-        float jitter = step * 0.28f;
-        float mapX0 = _origin.x + x0 * _ts;
-        float mapZ0 = _origin.z + z0 * _ts;
-        int nx = Mathf.CeilToInt((x1 - x0) * side);
-        int nz = Mathf.CeilToInt((z1 - z0) * side);
-
-        for (int ix = 0; ix < nx; ix++)
+        _jSide = Mathf.Max(2, Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1, stripsPerCell))));
+        _jStep = _ts / _jSide;
+        _jJitter = _jStep * 0.28f;
+        _jMapX0 = _origin.x + _jX0 * _ts;
+        _jMapZ0 = _origin.z + _jZ0 * _ts;
+        _jNx = Mathf.CeilToInt((_jX1 - _jX0) * _jSide);
+        _jNz = Mathf.CeilToInt((_jZ1 - _jZ0) * _jSide);
+        _jIx = 0;
+        _jMs = 0.0;
+        _jSteps = 0;
+        _jRays = 0;
+        if (mapGrid != null && mapGrid.IsReady && mapGrid.Streaming)
         {
-            for (int iz = 0; iz < nz; iz++)
+            _jMapOx = mapGrid.StreamOriginX;
+            _jMapOz = mapGrid.StreamOriginZ;
+        }
+        else
+        {
+            _jMapOx = 0;
+            _jMapOz = 0;
+        }
+        PrepareCellCache(_jX0 - 1, _jZ0 - 1);
+    }
+
+    private void AbortJob()
+    {
+        _jobActive = false;
+        _cActive = false;
+    }
+
+    private void PrepareCellCache(int x0, int z0)
+    {
+        int dim = _sectorSize + 2;
+        if (_cAccept == null || _cDim != dim)
+        {
+            _cDim = dim;
+            _cAccept = new byte[dim * dim];
+            _cOpen = new float[dim * dim];
+            _cGround = new float[dim * dim];
+        }
+        System.Array.Clear(_cAccept, 0, _cAccept.Length);
+        for (int i = 0; i < _cOpen.Length; i++)
+        {
+            _cOpen[i] = float.NaN;
+            _cGround[i] = float.NaN;
+        }
+        _cX0 = x0;
+        _cZ0 = z0;
+        _cActive = true;
+    }
+
+    /// <summary>Печёт колонки сектора, пока не вышел бюджет. true — сектор готов (меш создан).</summary>
+    private bool StepJob(System.Diagnostics.Stopwatch sw, double budgetMs)
+    {
+        // MapGrid пересоздали со сдвигом — флаги Tree в кэше устарели, начинаем сектор заново.
+        if (mapGrid != null && mapGrid.IsReady && mapGrid.Streaming
+            && (mapGrid.StreamOriginX != _jMapOx || mapGrid.StreamOriginZ != _jMapOz))
+            BeginJob(_jSx, _jSz, _jStamp);
+
+        double s0 = sw.Elapsed.TotalMilliseconds;
+        _worldToRoot = _root != null ? _root.worldToLocalMatrix : Matrix4x4.identity;
+        while (_jIx < _jNx)
+        {
+            BakeColumn(_jIx);
+            _jIx++;
+            if (sw.Elapsed.TotalMilliseconds >= budgetMs) break;
+        }
+        double s1 = sw.Elapsed.TotalMilliseconds;
+        _jMs += s1 - s0;
+        _jSteps++;
+        if (_jIx < _jNx) return false;
+        if (s1 >= budgetMs) return false; // меш соберём в следующем кадре
+        FinishJob();
+        return true;
+    }
+
+    private void BakeColumn(int ix)
+    {
+        int sx = _jSx, sz = _jSz;
+        int x0 = _jX0, z0 = _jZ0, x1 = _jX1, z1 = _jZ1;
+        float step = _jStep, jitter = _jJitter;
+        for (int iz = 0; iz < _jNz; iz++)
+        {
+            float jx = (Hash01(sx, sz, ix, iz) - 0.5f) * 2f * jitter;
+            float jz = (Hash01(sx, sz, ix + 17, iz + 11) - 0.5f) * 2f * jitter;
+            float px = _jMapX0 + (ix + 0.5f) * step + jx;
+            float pz = _jMapZ0 + (iz + 0.5f) * step + jz;
+
+            int x = Mathf.FloorToInt((px - _origin.x) / _ts);
+            int z = Mathf.FloorToInt((pz - _origin.z) / _ts);
+            if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
+            if (!_stream && (x < _border || z < _border || x >= _w - _border || z >= _d - _border))
+                continue;
+            if (!AcceptCell(x, z)) continue;
+
+            // мягкий край только внутри клетки зоны травы
+            float edge = EdgeSoft(x, z, px, pz);
+            if (edge < 0.08f) continue;
+
+            float open = OpenAt(px, pz) * CellOpen(x, z) * edge;
+            if (open < 0.05f) continue;
+            // реже только совсем у дерева / края, не везде
+            if (open < 0.85f && Hash01(x, z, ix, iz + 77) > open) continue;
+
+            float yBase = CellGroundY(x, z, px, pz) + heightOffset;
+            float h = stripHeight * Mathf.Lerp(0.7f, 1.25f, Hash01(x, z, ix, 21));
+            Vector3 c0 = WorldOf(px, 0f, pz);
+            var center = new Vector2(c0.x, c0.z);
+            int bunch = 6 + (int)(Hash01(x, z, ix, iz) * 3f);
+            for (int b = 0; b < bunch; b++)
             {
-                float jx = (Hash01(sx, sz, ix, iz) - 0.5f) * 2f * jitter;
-                float jz = (Hash01(sx, sz, ix + 17, iz + 11) - 0.5f) * 2f * jitter;
-                float px = mapX0 + (ix + 0.5f) * step + jx;
-                float pz = mapZ0 + (iz + 0.5f) * step + jz;
-
-                int x = Mathf.FloorToInt((px - _origin.x) / _ts);
-                int z = Mathf.FloorToInt((pz - _origin.z) / _ts);
-                if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
-                if (!_stream && (x < _border || z < _border || x >= _w - _border || z >= _d - _border))
-                    continue;
-                if (!AcceptCell(x, z)) continue;
-
-                // мягкий край только внутри клетки зоны травы
-                float edge = EdgeSoft(x, z, px, pz);
-                if (edge < 0.08f) continue;
-
-                float open = OpenAt(px, pz) * CellOpen(x, z) * edge;
-                if (open < 0.05f) continue;
-                // реже только совсем у дерева / края, не везде
-                if (open < 0.85f && Hash01(x, z, ix, iz + 77) > open) continue;
-
-                float yBase = GroundY(px, pz) + heightOffset;
-                float h = stripHeight * Mathf.Lerp(0.7f, 1.25f, Hash01(x, z, ix, 21));
-                Vector3 c0 = WorldOf(px, 0f, pz);
-                var center = new Vector2(c0.x, c0.z);
-                int bunch = 6 + (int)(Hash01(x, z, ix, iz) * 3f);
-                for (int b = 0; b < bunch; b++)
-                {
-                    float ang = Hash01(x, z, ix, 30 + b) * 6.283185f;
-                    float rad = 0.08f + Hash01(x, z, ix, 40 + b) * 0.24f;
-                    float ox = Mathf.Cos(ang) * rad;
-                    float oz = Mathf.Sin(ang) * rad;
-                    float bh = h * Mathf.Lerp(0.88f, 1.05f, Hash01(x, z, ix, 50 + b));
-                    float tone = open * Mathf.Lerp(0.86f, 1.12f, Hash01(x, z, ix, 60 + b));
-                    EmitStrip(px + ox, yBase, pz + oz, bh, tone, center);
-                }
+                float ang = Hash01(x, z, ix, 30 + b) * 6.283185f;
+                float rad = 0.08f + Hash01(x, z, ix, 40 + b) * 0.24f;
+                float ox = Mathf.Cos(ang) * rad;
+                float oz = Mathf.Sin(ang) * rad;
+                float bh = h * Mathf.Lerp(0.88f, 1.05f, Hash01(x, z, ix, 50 + b));
+                float tone = open * Mathf.Lerp(0.86f, 1.12f, Hash01(x, z, ix, 60 + b));
+                EmitStrip(px + ox, yBase, pz + oz, bh, tone, center);
             }
         }
+    }
 
-        var entry = new SectorMesh { treeStamp = treeStamp };
+    private void FinishJob()
+    {
+        int sx = _jSx, sz = _jSz;
+        // старая версия сектора (другой штамп деревьев) убирается только сейчас — без «дыры» в траве на время запекания
+        UnloadSector(new Vector2Int(sx, sz));
+
+        var entry = new SectorMesh { treeStamp = _jStamp };
         if (_verts.Count > 0)
         {
             var mesh = new Mesh();
@@ -412,18 +567,21 @@ public class GrassField : MonoBehaviour
             entry.renderer = mr;
         }
         _sectors[new Vector2Int(sx, sz)] = entry;
-        float ms = (Time.realtimeSinceStartup - t0) * 1000f;
-        Debug.Log($"[AF.Load] GrassField.BakeSector {sx},{sz} {ms:0.0}ms verts={_verts.Count}");
+        Debug.Log($"[AF.Load] GrassField.BakeSector {sx},{sz} cpu={_jMs:0.0}ms steps={_jSteps} rays={_jRays} verts={_verts.Count}");
+        _jobActive = false;
+        _cActive = false;
     }
 
     void EmitStrip(float x, float y, float z, float h, float shade, Vector2 center)
     {
         int i = _verts.Count;
         var col = new Color(shade, shade, shade, 1f);
-        _verts.Add(ToMesh(x, y, z));
-        _verts.Add(ToMesh(x, y, z));
-        _verts.Add(ToMesh(x, y + h, z));
-        _verts.Add(ToMesh(x, y + h, z));
+        Vector3 vb = ToMesh(x, y, z);
+        Vector3 vt = ToMesh(x, y + h, z);
+        _verts.Add(vb);
+        _verts.Add(vb);
+        _verts.Add(vt);
+        _verts.Add(vt);
         _uvs.Add(new Vector2(0f, 0f));
         _uvs.Add(new Vector2(1f, 0f));
         _uvs.Add(new Vector2(1f, 1f));
@@ -681,7 +839,28 @@ public class GrassField : MonoBehaviour
         return 1f;
     }
 
+    /// <summary>Допуск клетки. Зависит только от клетки (x, z), не от точки внутри неё, поэтому кэшируется на время запечки.</summary>
     private bool AcceptCell(int x, int z)
+    {
+        if (_cActive)
+        {
+            int ix = x - _cX0, iz = z - _cZ0;
+            if ((uint)ix < (uint)_cDim && (uint)iz < (uint)_cDim)
+            {
+                int i = iz * _cDim + ix;
+                byte v = _cAccept[i];
+                if (v == 0)
+                {
+                    v = AcceptCellRaw(x, z) ? (byte)2 : (byte)1;
+                    _cAccept[i] = v;
+                }
+                return v == 2;
+            }
+        }
+        return AcceptCellRaw(x, z);
+    }
+
+    private bool AcceptCellRaw(int x, int z)
     {
         float h = CellHeight(x, z);
         if (skipWater && h <= waterLevel) return false;
@@ -703,6 +882,44 @@ public class GrassField : MonoBehaviour
         return true;
     }
 
+    /// <summary>
+    /// Высота земли под точкой. Поток: поверхность клетки плоская (все 4 угла одной высоты), поэтому берём один Raycast
+    /// в центре клетки на всю клетку (он видит меш чанка уже после CleanSmallTerraces — как и раньше, но не на каждую точку).
+    /// Не поток (старая карта): как раньше, Raycast на точку.
+    /// </summary>
+    private float CellGroundY(int x, int z, float px, float pz)
+    {
+        if (!_stream) return GroundY(px, pz);
+        if (_cActive)
+        {
+            int ix = x - _cX0, iz = z - _cZ0;
+            if ((uint)ix < (uint)_cDim && (uint)iz < (uint)_cDim)
+            {
+                int i = iz * _cDim + ix;
+                float g = _cGround[i];
+                if (float.IsNaN(g))
+                {
+                    g = CellSurfaceY(x, z);
+                    _cGround[i] = g;
+                }
+                return g;
+            }
+        }
+        return CellSurfaceY(x, z);
+    }
+
+    private float CellSurfaceY(int x, int z)
+    {
+        if (useRaycastHeight)
+        {
+            var origin = new Vector3(_origin.x + (x + 0.5f) * _ts, 800f, _origin.z + (z + 0.5f) * _ts);
+            _jRays++;
+            if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 1600f, TerrainMask()))
+                return hit.point.y;
+        }
+        return CellHeight(x, z);
+    }
+
     float GroundY(float wx, float wz)
     {
         var origin = new Vector3(wx, 800f, wz);
@@ -713,9 +930,12 @@ public class GrassField : MonoBehaviour
 
     int TerrainMask()
     {
+        if (_terrainMask != 0) return _terrainMask;
         int m = LayerMask.GetMask("Terrain");
-        return m != 0 ? m : ~0;
+        _terrainMask = m != 0 ? m : ~0;
+        return _terrainMask;
     }
+
 
     float CellHeight(int x, int z)
     {
@@ -729,8 +949,28 @@ public class GrassField : MonoBehaviour
         return heightSource.GetHeight(x, z);
     }
 
-    /// <summary>Открытость клетки: зона из слота Forest, пятна, мало под деревом.</summary>
+    /// <summary>Открытость клетки: зона из слота Forest, пятна, мало под деревом. Зависит только от клетки — кэшируется на время запечки.</summary>
     float CellOpen(int x, int z)
+    {
+        if (_cActive)
+        {
+            int ix = x - _cX0, iz = z - _cZ0;
+            if ((uint)ix < (uint)_cDim && (uint)iz < (uint)_cDim)
+            {
+                int i = iz * _cDim + ix;
+                float v = _cOpen[i];
+                if (float.IsNaN(v))
+                {
+                    v = CellOpenRaw(x, z);
+                    _cOpen[i] = v;
+                }
+                return v;
+            }
+        }
+        return CellOpenRaw(x, z);
+    }
+
+    float CellOpenRaw(int x, int z)
     {
         float patch = Mathf.PerlinNoise(
             (x + patchOffset.x) * patchNoiseScale,
@@ -819,6 +1059,7 @@ public class GrassField : MonoBehaviour
     private Vector3 ToMesh(float x, float y, float z)
     {
         Vector3 world = WorldOf(x, y, z);
-        return _root != null ? _root.InverseTransformPoint(world) : world;
+        // _worldToRoot считается раз за шаг запекания (то же, что _root.InverseTransformPoint, но без вызова в движок на каждую вершину)
+        return _worldToRoot.MultiplyPoint3x4(world);
     }
 }

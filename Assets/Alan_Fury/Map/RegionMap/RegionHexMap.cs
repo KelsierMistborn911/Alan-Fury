@@ -52,6 +52,25 @@ public class RegionHexMap : MonoBehaviour
     public float contentRoadMargin = 0.12f;
     [Tooltip("Свободный круг вокруг маркера места в центре гекса (деревня, храм, пуща…), в мире.")]
     public float contentMarkerClear = 0.4f;
+    [Tooltip("Кусты, камни и бурелом добавляются кодом при построении карты (Play / Построить сетку), меню Create Hex Types не нужно. " +
+             "Если в префабе гекса уже есть слоты «кусты» / «камни» / «бурелом» — дублей нет. Болото без записи в HexTypes получает камни тоже кодом.")]
+    public bool autoExtras = true;
+
+    [Header("Поверхность гексов (шум и бленд)")]
+    [Tooltip("Лёгкий шум цвета, тон по типу и мягкий бленд к соседям по краю. false — цвета как раньше (плоские пятна).")]
+    public bool softSurface = true;
+    [Tooltip("Шум яркости гекса (±доля). Perlin по (q, r) плюс немного хеша. 0 — выключено.")]
+    [Range(0f, 0.3f)] public float surfaceNoise = 0.10f;
+    [Tooltip("Шум тепла: красный ↑ / синий ↓ или наоборот (±доля).")]
+    [Range(0f, 0.2f)] public float surfaceWarmth = 0.05f;
+    [Tooltip("Масштаб Perlin по гексам: меньше = плавнее, крупнее пятна.")]
+    public float surfaceNoiseScale = 0.35f;
+    [Tooltip("Сила тона по типу: чаща холоднее и темнее, роща теплее и светлее, поляна светлее, болото синее, деревня коричневее. 0 — без тона, 1 — по умолчанию.")]
+    [Range(0f, 1.5f)] public float typeToneStrength = 1f;
+    [Tooltip("Край гекса (шесть призм вокруг центра) смешивается со средним цветом соседей на эту долю. Воющая пуща не смешивается.")]
+    [Range(0f, 1f)] public float edgeBlend = 0.35f;
+    [Tooltip("Вариация внутри гекса: призмы края чередуются темнее / светлее на ±эту долю.")]
+    [Range(0f, 0.2f)] public float innerVariation = 0.05f;
 
     private readonly List<HexCell> _cells = new List<HexCell>(256);
     private HexCell _selected;
@@ -81,6 +100,10 @@ public class RegionHexMap : MonoBehaviour
         public Vector3 roadDir = Vector3.forward;
         public List<GameObject> subs = new List<GameObject>();
         public Material centerMat;
+        // Мягкая поверхность: общие материалы края гекса (A/B чередуются по призмам), цвет края = бленд с соседями.
+        public Material edgeMat;
+        public Material edgeMatB;
+        public Color edgeColor;
         public int centerSmallQ;
         public int centerSmallR;
     }
@@ -533,6 +556,7 @@ public class RegionHexMap : MonoBehaviour
 
         PlaceHowlingNearRoad();
         PaintZones();
+        ApplySurfaceVariation(); // после покраски зон и мест: шум, тон по типу, бленд к соседям
         DrawRoadRibbon();
         AddSiteLabels();
         ApplyHexTypes();
@@ -559,6 +583,127 @@ public class RegionHexMap : MonoBehaviour
             if (c.centerMat != null) c.centerMat.color = Color.Lerp(col, Color.white, 0.35f);
         }
     }
+
+    // ---- Мягкая поверхность: шум цвета гекса, тон по типу, бленд края к соседям ----
+    // Высоты, SmoothEdgeHeights и PaintZones не трогаются: всё идёт ПОСЛЕ покраски, меняется только baseColor и материалы призм.
+    // Материалов на гекс 3 (центр / край A / край B), общие для призм гекса — не по материалу на призму.
+
+    static readonly int[] NbQ = { 1, 1, 0, -1, -1, 0 };
+    static readonly int[] NbR = { 0, -1, -1, 0, 1, 1 };
+
+    static float HexHash01(int q, int r, int s)
+    {
+        unchecked
+        {
+            uint h = (uint)(q * 374761393 + r * 668265263 + s * 1274126177);
+            h = (h ^ (h >> 13)) * 1274126177u;
+            return (h ^ (h >> 16)) * (1f / 4294967295f);
+        }
+    }
+
+    /// <summary>Множитель цвета по типу гекса (до typeToneStrength). Воющая пуща, храм, погост — без тона.</summary>
+    static Color TypeTone(string kind)
+    {
+        switch (kind)
+        {
+            case "чаща": return new Color(0.86f, 0.95f, 1.06f);            // холоднее и темнее
+            case "темный лес": return new Color(0.92f, 0.97f, 1.04f);       // чуть холоднее
+            case "роща": return new Color(1.10f, 1.06f, 0.90f);             // теплее и светлее
+            case "поляна": return new Color(1.20f, 1.15f, 1.00f);           // ещё светлее
+            case "болото": return new Color(0.88f, 1.00f, 1.20f);           // синеватое
+            case "населенный пункт": return new Color(1.08f, 0.97f, 0.84f); // коричневатое
+            default: return Color.white;
+        }
+    }
+
+    void ApplySurfaceVariation()
+    {
+        if (!softSurface) return;
+        float s = Mathf.Max(0.01f, surfaceNoiseScale);
+        float off = 40f + (seed % 1000) * 0.173f;
+
+        // 1) шум и тон по типу -> baseColor (Воющая пуща остаётся как есть)
+        for (int i = 0; i < _cells.Count; i++)
+        {
+            var c = _cells[i];
+            if (c == null || c == _howling) continue;
+            float n = Mathf.PerlinNoise((c.q + 30) * s + off, (c.r + 30) * s + off);
+            float h = HexHash01(c.q, c.r, seed);
+            float b = ((n * 0.75f + h * 0.25f) - 0.5f) * 2f * surfaceNoise;
+            float w = (Mathf.PerlinNoise((c.q + 30) * s + off + 91.7f, (c.r + 30) * s + off + 17.3f) - 0.5f) * 2f * surfaceWarmth;
+            var tone = TypeTone(c.kind);
+            float k = typeToneStrength;
+            var col = c.baseColor;
+            col.r *= (1f + (tone.r - 1f) * k) * (1f + b + w);
+            col.g *= (1f + (tone.g - 1f) * k) * (1f + b);
+            col.b *= (1f + (tone.b - 1f) * k) * (1f + b - w);
+            col.r = Mathf.Clamp01(col.r); col.g = Mathf.Clamp01(col.g); col.b = Mathf.Clamp01(col.b);
+            c.baseColor = col;
+            if (c.mat != null) c.mat.color = col;
+            if (c.centerMat != null) c.centerMat.color = Color.Lerp(col, Color.white, 0.35f);
+        }
+
+        // 2) цвет края = бленд к среднему соседей (по уже готовым baseColor; Воющая пуща в среднее не входит)
+        for (int i = 0; i < _cells.Count; i++)
+        {
+            var c = _cells[i];
+            if (c == null || c.mat == null) continue;
+            c.edgeColor = c.baseColor;
+            if (c == _howling) continue; // без своих материалов края: вид пущи прежний
+            Color sum = Color.black; int cnt = 0;
+            if (_groups != null)
+            {
+                for (int d = 0; d < 6; d++)
+                {
+                    if (!_groups.TryGetValue(new Vector2Int(c.q + NbQ[d], c.r + NbR[d]), out var nb) || nb == null || nb == _howling) continue;
+                    sum += nb.baseColor; cnt++;
+                }
+            }
+            if (cnt > 0) c.edgeColor = Color.Lerp(c.baseColor, sum / cnt, edgeBlend);
+            c.edgeColor.a = 1f;
+
+            if (c.edgeMat == null) c.edgeMat = new Material(c.mat) { name = c.mat.name + "_edgeA" };
+            if (c.edgeMatB == null) c.edgeMatB = new Material(c.mat) { name = c.mat.name + "_edgeB" };
+            ApplyEdgeColors(c, Color.white, false);
+            AssignPrismMaterials(c);
+        }
+    }
+
+    Material PrismMaterial(HexCell cell, HexSubTag tag)
+    {
+        if (cell.edgeMat == null || tag == null || tag.isCenter) return cell.mat;
+        unchecked
+        {
+            int h = tag.smallQ * 73856093 ^ tag.smallR * 19349663;
+            h ^= h >> 13;
+            return (h & 1) == 0 ? cell.edgeMat : cell.edgeMatB;
+        }
+    }
+
+    void AssignPrismMaterials(HexCell cell)
+    {
+        if (cell == null || cell.subs == null) return;
+        for (int i = 0; i < cell.subs.Count; i++)
+        {
+            var ch = cell.subs[i];
+            if (ch == null) continue;
+            var mr = ch.GetComponent<MeshRenderer>();
+            if (mr == null) continue;
+            mr.sharedMaterial = PrismMaterial(cell, ch.GetComponent<HexSubTag>());
+        }
+    }
+
+    /// <summary>Цвета материалов края (A чуть темнее, B чуть светлее). Выбранный гекс — selectedColor, как раньше у всего гекса.</summary>
+    void ApplyEdgeColors(HexCell cell, Color tint, bool sel)
+    {
+        if (cell == null || cell.edgeMat == null) return;
+        Color e = sel ? selectedColor : cell.edgeColor;
+        float v = sel ? 0f : innerVariation;
+        cell.edgeMat.color = Scale(e, 1f - v) * tint;
+        if (cell.edgeMatB != null) cell.edgeMatB.color = Scale(e, 1f + v) * tint;
+    }
+
+    static Color Scale(Color c, float k) { return new Color(c.r * k, c.g * k, c.b * k, 1f); }
 
     void PaintSite(HexCell cell, string kind, Color color, PrimitiveType marker)
     {
@@ -980,6 +1125,7 @@ public class RegionHexMap : MonoBehaviour
         var types = hexTypesAsset != null ? hexTypesAsset : Resources.Load<HexTypes>("HexTypes");
         if (types == null) return;
         BuildRoadWorldLine();
+        if (autoExtras) EnsureExtras(types);
         for (int i = 0; i < _cells.Count; i++)
             ApplyType(types, _cells[i]);
     }
@@ -1029,19 +1175,32 @@ public class RegionHexMap : MonoBehaviour
     {
         if (cell == null || cell.go == null) return;
         var entry = types.Find(cell.kind);
-        if (entry == null || entry.hexPrefab == null) return;
-
-        var inst = Instantiate(entry.hexPrefab, cell.go.transform);
-        inst.name = cell.kind;
-        inst.transform.localPosition = Vector3.zero;
-        inst.transform.localRotation = Quaternion.identity;
-        inst.transform.localScale = Vector3.one;
-        if (entry.hideBase)
+        HexContent content = null;
+        if (entry != null && entry.hexPrefab != null)
         {
-            var mr = cell.go.GetComponent<MeshRenderer>();
-            if (mr != null) mr.enabled = false;
+            var inst = Instantiate(entry.hexPrefab, cell.go.transform);
+            inst.name = cell.kind;
+            inst.transform.localPosition = Vector3.zero;
+            inst.transform.localRotation = Quaternion.identity;
+            inst.transform.localScale = Vector3.one;
+            if (entry.hideBase)
+            {
+                var mr = cell.go.GetComponent<MeshRenderer>();
+                if (mr != null) mr.enabled = false;
+            }
+            content = inst.GetComponent<HexContent>();
         }
-        var content = inst.GetComponent<HexContent>();
+        else if (autoExtras && cell.kind == "болото")
+        {
+            // Записи в HexTypes нет: пустой контейнер с HexContent только для камней (вид и высоту гекса не меняет).
+            var go = new GameObject(cell.kind);
+            go.transform.SetParent(cell.go.transform, false);
+            content = go.AddComponent<HexContent>();
+            content.kind = cell.kind;
+            content.minSpacing = 0.14f;
+            content.places = new List<HexPlace>();
+        }
+        if (content != null && autoExtras) AddExtraPlaces(content, cell.kind);
         if (content != null)
         {
             var center = cell.go.transform.position;
@@ -1058,6 +1217,167 @@ public class RegionHexMap : MonoBehaviour
                     float dx = w.x - center.x, dz = w.z - center.z;
                     return dx * dx + dz * dz < contentMarkerClear * contentMarkerClear;
                 });
+        }
+    }
+
+    // ---- Кусты, камни, бурелом кодом (без меню Create Hex Types и без AssetDatabase — работает и в билде) ----
+    // Слоты добавляются ПОСЛЕ существующих (ёлки, трава, дома), поэтому их раскладка не меняется.
+    // Те же числа, что в HexTypesSetup. Если слот с такой подписью уже есть в префабе гекса — не добавляем (нет дублей).
+
+    GameObject _extraRoot;
+    readonly List<Material> _extraMats = new List<Material>(3);
+    GameObject _xBush, _xRockRound, _xRockBlock, _xWindfall;
+
+    /// <summary>Материал, как у ёлок (тот же шейдер ProPixelizer): первый рендерер префаба из HexTypes, иначе материал карты, иначе null.</summary>
+    Material ExtraTemplateMaterial(HexTypes types)
+    {
+        if (types != null && types.types != null)
+        {
+            for (int i = 0; i < types.types.Count; i++)
+            {
+                var e = types.types[i];
+                if (e == null || e.hexPrefab == null) continue;
+                var hc = e.hexPrefab.GetComponent<HexContent>();
+                if (hc == null || hc.places == null) continue;
+                for (int k = 0; k < hc.places.Count; k++)
+                {
+                    var pl = hc.places[k];
+                    if (pl == null || pl.prefab == null) continue;
+                    var r = pl.prefab.GetComponentInChildren<Renderer>(true);
+                    if (r != null && r.sharedMaterial != null) return r.sharedMaterial;
+                }
+            }
+        }
+        return hexMaterial;
+    }
+
+    Material MakeExtraMaterial(Material template, string name, Color color)
+    {
+        Material m;
+        if (template != null) m = new Material(template);
+        else
+        {
+            var sh = Shader.Find("Universal Render Pipeline/Lit");
+            if (sh == null) sh = Shader.Find("Standard");
+            m = new Material(sh);
+        }
+        m.name = name;
+        if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
+        if (m.HasProperty("_Color")) m.SetColor("_Color", color);
+        if (m.HasProperty("_ID")) m.SetFloat("_ID", 2f); // отдельный ID обводки ProPixelizer, как у ёлок
+        m.enableInstancing = true;
+        _extraMats.Add(m);
+        return m;
+    }
+
+    GameObject MakeExtraProp(string name, PrimitiveType shape, Vector3 scale, Vector3 pos, Vector3 euler, Material mat)
+    {
+        var root = new GameObject(name);
+        root.transform.SetParent(_extraRoot.transform, false);
+        var prim = GameObject.CreatePrimitive(shape); // общий встроенный меш
+        prim.name = "Mesh";
+        prim.transform.SetParent(root.transform, false);
+        prim.transform.localScale = scale;
+        prim.transform.localPosition = pos;
+        prim.transform.localEulerAngles = euler;
+        prim.GetComponent<MeshRenderer>().sharedMaterial = mat;
+        var col = prim.GetComponent<Collider>();
+        if (col != null) { if (Application.isPlaying) Destroy(col); else DestroyImmediate(col); }
+        return root;
+    }
+
+    /// <summary>Шаблоны объектов (в неактивном корне — не рисуются, клоны активны) и три общих материала с GPU Instancing.</summary>
+    void EnsureExtras(HexTypes types)
+    {
+        if (_extraRoot != null) return;
+        _extraRoot = new GameObject("ExtraTemplates");
+        _extraRoot.transform.SetParent(transform, false);
+        _extraRoot.SetActive(false);
+
+        var tpl = ExtraTemplateMaterial(types);
+        var bushMat = MakeExtraMaterial(tpl, "Bush_rt", new Color(0.10f, 0.30f, 0.12f));
+        var rockMat = MakeExtraMaterial(tpl, "Rock_rt", new Color(0.46f, 0.47f, 0.50f));
+        var logMat = MakeExtraMaterial(tpl, "Windfall_rt", new Color(0.33f, 0.22f, 0.13f));
+        _xBush = MakeExtraProp("Bush", PrimitiveType.Sphere, new Vector3(0.30f, 0.20f, 0.30f), new Vector3(0f, 0.07f, 0f), Vector3.zero, bushMat);
+        _xRockRound = MakeExtraProp("Rock_Round", PrimitiveType.Sphere, new Vector3(0.17f, 0.11f, 0.15f), new Vector3(0f, 0.035f, 0f), Vector3.zero, rockMat);
+        _xRockBlock = MakeExtraProp("Rock_Block", PrimitiveType.Cube, new Vector3(0.15f, 0.10f, 0.12f), new Vector3(0f, 0.04f, 0f), new Vector3(0f, 25f, 4f), rockMat);
+        _xWindfall = MakeExtraProp("Windfall", PrimitiveType.Cylinder, new Vector3(0.055f, 0.17f, 0.055f), new Vector3(0f, 0.03f, 0f), new Vector3(0f, 0f, 90f), logMat);
+    }
+
+    void DestroyExtras()
+    {
+        if (_extraRoot != null)
+        {
+            if (Application.isPlaying) Destroy(_extraRoot); else DestroyImmediate(_extraRoot);
+            _extraRoot = null;
+        }
+        for (int i = 0; i < _extraMats.Count; i++)
+        {
+            if (_extraMats[i] == null) continue;
+            if (Application.isPlaying) Destroy(_extraMats[i]); else DestroyImmediate(_extraMats[i]);
+        }
+        _extraMats.Clear();
+        _xBush = _xRockRound = _xRockBlock = _xWindfall = null;
+    }
+
+    static bool HasLabel(List<HexPlace> places, string label)
+    {
+        if (places == null) return false;
+        for (int i = 0; i < places.Count; i++)
+            if (places[i] != null && places[i].label == label) return true;
+        return false;
+    }
+
+    static HexPlace ExtraPlace(string label, GameObject prefab, int min, int max, float minS, float maxS, float minR, float maxR)
+    {
+        return new HexPlace { label = label, prefab = prefab, flat = true, minCount = min, maxCount = max, minScale = minS, maxScale = maxS, minRadius = minR, maxRadius = maxR };
+    }
+
+    /// <summary>Кусты 6–10 (чаща, темный лес, пуща), 2–4 (лес), 0–1 (роща). Камни: чаща/пуща 1–3, болото 2–4, лес/темный лес 0–1. Бурелом 1–2: чаща, темный лес.</summary>
+    void AddExtraPlaces(HexContent c, string kind)
+    {
+        if (c == null || _xBush == null) return;
+        if (c.places == null) c.places = new List<HexPlace>();
+        var list = c.places;
+        bool bushes = !HasLabel(list, "кусты"), rocks = !HasLabel(list, "камни"), logs = !HasLabel(list, "бурелом");
+        switch (kind)
+        {
+            case "чаща":
+                if (bushes) list.Add(ExtraPlace("кусты", _xBush, 6, 10, 0.8f, 1.25f, 0.04f, 0.7f));
+                if (rocks)
+                {
+                    list.Add(ExtraPlace("камни", _xRockRound, 1, 2, 0.8f, 1.3f, 0.04f, 0.7f));
+                    list.Add(ExtraPlace("камни", _xRockBlock, 0, 1, 0.8f, 1.3f, 0.04f, 0.7f));
+                }
+                if (logs) list.Add(ExtraPlace("бурелом", _xWindfall, 1, 2, 0.85f, 1.2f, 0.1f, 0.7f));
+                break;
+            case "темный лес":
+                if (bushes) list.Add(ExtraPlace("кусты", _xBush, 6, 10, 0.8f, 1.25f, 0.04f, 0.7f));
+                if (logs) list.Add(ExtraPlace("бурелом", _xWindfall, 1, 2, 0.85f, 1.2f, 0.1f, 0.7f));
+                if (rocks) list.Add(ExtraPlace("камни", _xRockRound, 0, 1, 0.8f, 1.3f, 0.04f, 0.7f));
+                break;
+            case "Воющая пуща":
+                if (bushes) list.Add(ExtraPlace("кусты", _xBush, 6, 10, 0.8f, 1.25f, 0.2f, 0.7f));
+                if (rocks)
+                {
+                    list.Add(ExtraPlace("камни", _xRockRound, 1, 2, 0.8f, 1.3f, 0.2f, 0.7f));
+                    list.Add(ExtraPlace("камни", _xRockBlock, 0, 1, 0.8f, 1.3f, 0.2f, 0.7f));
+                }
+                break;
+            case "лес":
+                if (bushes) list.Add(ExtraPlace("кусты", _xBush, 2, 4, 0.8f, 1.25f, 0.05f, 0.68f));
+                if (rocks) list.Add(ExtraPlace("камни", _xRockRound, 0, 1, 0.8f, 1.3f, 0.05f, 0.68f));
+                break;
+            case "роща":
+                if (bushes) list.Add(ExtraPlace("кусты", _xBush, 0, 1, 0.8f, 1.2f, 0.08f, 0.65f));
+                break;
+            case "болото":
+                if (rocks)
+                {
+                    list.Add(ExtraPlace("камни", _xRockRound, 1, 2, 0.8f, 1.3f, 0.15f, 0.75f));
+                    list.Add(ExtraPlace("камни", _xRockBlock, 1, 2, 0.8f, 1.3f, 0.15f, 0.75f));
+                }
+                break;
         }
     }
 
@@ -1125,11 +1445,13 @@ public class RegionHexMap : MonoBehaviour
         if (_selected != null && _selected.centerMat != null)
             _selected.centerMat.color = Color.Lerp(_selected.baseColor, Color.white, 0.35f);
 
+        ApplyEdgeColors(_selected, Color.white, false);
         _selected = cell;
         if (cell.mat != null)
             cell.mat.color = selectedColor;
         if (cell.centerMat != null)
             cell.centerMat.color = selectedColor;
+        ApplyEdgeColors(cell, Color.white, true);
         _focused = true;
         _focusPoint = cell.go.transform.position;
         _focusPoint.y += 1.2f;
@@ -1143,6 +1465,7 @@ public class RegionHexMap : MonoBehaviour
             _selected.mat.color = _selected.baseColor;
         if (_selected != null && _selected.centerMat != null)
             _selected.centerMat.color = Color.Lerp(_selected.baseColor, Color.white, 0.35f);
+        ApplyEdgeColors(_selected, Color.white, false);
         var prev = _selected;
         _selected = null;
         _focused = false;
@@ -1158,6 +1481,7 @@ public class RegionHexMap : MonoBehaviour
         Color center = sel ? selectedColor : Color.Lerp(cell.baseColor, Color.white, 0.35f);
         if (cell.mat != null) cell.mat.color = ring;
         if (cell.centerMat != null) cell.centerMat.color = center;
+        ApplyEdgeColors(cell, Color.white, sel);
 
         for (int i = 0; i < cell.subs.Count; i++)
         {
@@ -1166,7 +1490,9 @@ public class RegionHexMap : MonoBehaviour
             var mr = ch.GetComponent<MeshRenderer>();
             if (mr == null) continue;
             bool isCenter = ch.name.Contains($"_{cell.q * 3}_{cell.r * 3}");
-            mr.sharedMaterial = isCenter && cell.centerMat != null ? cell.centerMat : cell.mat;
+            mr.sharedMaterial = cell.edgeMat != null
+                ? PrismMaterial(cell, ch.GetComponent<HexSubTag>())
+                : (isCenter && cell.centerMat != null ? cell.centerMat : cell.mat);
         }
     }
 
@@ -1209,6 +1535,7 @@ public class RegionHexMap : MonoBehaviour
             var centerBase = sel ? selectedColor : Color.Lerp(cell.baseColor, Color.white, 0.35f);
             cell.mat.color = ringBase * tint;
             if (cell.centerMat != null) cell.centerMat.color = centerBase * tint;
+            ApplyEdgeColors(cell, tint, sel);
         }
     }
 
@@ -1254,13 +1581,18 @@ public class RegionHexMap : MonoBehaviour
             else DestroyImmediate(oldField.gameObject);
         }
         foreach (var c in _cells)
+        {
             if (c.go != null) Destroy(c.go);
+            if (c.edgeMat != null) { if (Application.isPlaying) Destroy(c.edgeMat); else DestroyImmediate(c.edgeMat); }
+            if (c.edgeMatB != null) { if (Application.isPlaying) Destroy(c.edgeMatB); else DestroyImmediate(c.edgeMatB); }
+        }
         _cells.Clear();
         _road.Clear();
         _smallCells.Clear();
         _roadSmall.Clear();
         _roadWorld.Clear();
         _groups = null;
+        DestroyExtras();
         _selected = null;
         _howling = null;
         _village = null;

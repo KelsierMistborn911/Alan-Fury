@@ -241,6 +241,9 @@ public class WerewolfStats : MonoBehaviour, IDamageable
         if (showPopup)
             DamagePopup.Spawn(transform.position + Vector3.up * 2f, amount, Color.white);
 
+        GameMessages.WolfHit(this, amount, hit);
+        if (_health <= 0f) GameMessages.Log(GameMessages.WolfName(this) + " убит", GameMessages.LogKind.Info);
+
         if (_health <= 0f) OnDeath?.Invoke();
     }
 

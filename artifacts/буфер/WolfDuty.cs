@@ -165,7 +165,7 @@ public class WolfDuty : MonoBehaviour
         _nextReport = Time.time + Random.Range(80f, 110f);
     }
 
-    /// <summary>Далеко: рывок координат. Патруль — по кольцу точек.</summary>
+    /// <summary>Далеко: непрерывный шаг каждый кадр. Патруль — по кольцу точек.</summary>
     public void AdvanceAbstract()
     {
         if (GetComponent<WerewolfPackManager>() != null) return;
@@ -200,7 +200,8 @@ public class WolfDuty : MonoBehaviour
                 PickGoal(pack);
             return;
         }
-        float step = Mathf.Min(dist, Random.Range(4f, 8f));
+        float speed = _job == WerewolfPackManager.Occupation.Patrol ? 2.2f : 3.1f;
+        float step = Mathf.Min(dist, speed * Time.deltaTime);
         var pos = transform.position + to.normalized * step;
         pos.y = transform.position.y;
         transform.position = pos;
@@ -216,14 +217,22 @@ public class WolfDuty : MonoBehaviour
 
         if (!live)
         {
+            AdvanceAbstract();
             DrawFarCircle();
             return;
         }
         if (GetComponent<WerewolfPackManager>() != null) return;
         var pack = WerewolfPackManager.Instance;
         if (pack == null || locomotion == null) return;
-        if (pack.Phase == WerewolfPackManager.PackPhase.Hunt) return;
-        if (perception != null && perception.IsLocked) return;
+        // Территория: волк, которому игрок «не его дело» (не охотник при игроке за краем / отпустили),
+        // сразу продолжает своё занятие внутри, даже если видит игрока.
+        var brain = GetComponent<WerewolfBrain>();
+        bool ignoring = brain != null && brain.IgnoringPlayer;
+        if (!ignoring)
+        {
+            if (pack.Phase == WerewolfPackManager.PackPhase.Hunt) return;
+            if (perception != null && perception.IsLocked) return;
+        }
 
         pack.GetOccupation(transform, out _job, out _patrolHex);
 
@@ -310,16 +319,7 @@ public class WolfDuty : MonoBehaviour
 
     void PickFree(WerewolfPackManager pack)
     {
-        _scenario = Random.Range(0, 3);
-        if (_scenario == 0)
-        {
-            _goal = pack.DenPoint() + Random.insideUnitSphere * 18f;
-            _goal.y = transform.position.y;
-            _restUntil = Time.time + Random.Range(4f, 9f);
-        }
-        else if (_scenario == 1)
-            _goal = pack.BorderPoint();
-        else
-            _goal = pack.TerritoryPoint();
+        _goal = pack.TerritoryPoint();
+        _goal.y = transform.position.y;
     }
 }

@@ -34,6 +34,9 @@ public class WerewolfAlphaStalker : MonoBehaviour
     [Tooltip("Сетка проходимости. ОБЯЗАТЕЛЬНА: «не за карту». Пусто — из WerewolfPackManager.")]
     public Pathfinder pathfinder;
 
+    [Tooltip("При смерти — убегает и исчезает (альфа). Выкл — для рядовых волков-разведчиков: смертью занимается их бой.")]
+    public bool vanishOnDeath = true;
+
     [Header("Дистанции (м): spook < stalkMin < stalkMax < fleeUntil")]
     public float spookRadius = 6f;
     public float stalkMin = 10f;
@@ -147,6 +150,7 @@ public class WerewolfAlphaStalker : MonoBehaviour
     // ============ 0 HP: альфа не умирает как волк — сбегает и исчезает ============
     private void BeginVanish()
     {
+        if (!vanishOnDeath) return;
         if (_vanishing) return;
         _vanishing = true;
         if (perception == null) perception = GetComponent<NpcPerception>();

@@ -126,6 +126,8 @@ public class PlayerResources : MonoBehaviour, IDamageable
 
         CurrentHealth -= amount;
         DamagePopup.Spawn(transform.position + Vector3.up * 2f, amount, Color.red);
+        GameMessages.PlayerHurt(amount);
+        if (amount > 0.01f) GameMessages.SubtitleOnce("wounded", "Вы ранены", 12f);
         healthRegenTimer = healthRegenDelay;
         onHealthChanged?.Invoke(CurrentHealth);
 
@@ -225,8 +227,11 @@ public class PlayerResources : MonoBehaviour, IDamageable
             staminaRegenTimer = staminaRegenDelay;
             ResetMaxRecoverWait();
             onStaminaChanged?.Invoke(CurrentStamina);
+            if (CurrentStamina <= 0.0001f)
+                GameMessages.SubtitleOnce("tired-low", "Стамина на исходе", 8f);
             return true;
         }
+        GameMessages.SubtitleOnce("tired", "Вы устали", 8f);
         return false;
     }
 
@@ -243,9 +248,15 @@ public class PlayerResources : MonoBehaviour, IDamageable
         if (CurrentStamina >= amount)
             return SpendStamina(amount);
         if (CurrentStamina > 0.0001f)
+        {
+            GameMessages.SubtitleOnce("tired", "Вы устали", 8f);
             return false;
+        }
         if (!TrySecondWind())
+        {
+            GameMessages.SubtitleOnce("tired", "Вы устали", 8f);
             return false;
+        }
         return SpendStamina(amount);
     }
 
@@ -268,6 +279,7 @@ public class PlayerResources : MonoBehaviour, IDamageable
         staminaRegenTimer = staminaRegenDelay;
         ResetMaxRecoverWait();
         onStaminaChanged?.Invoke(CurrentStamina);
+        GameMessages.SubtitleOnce("second-wind", "Второе дыхание", 12f);
         return true;
     }
 
@@ -357,6 +369,7 @@ public class PlayerResources : MonoBehaviour, IDamageable
     {
         DamagePopup.Spawn(transform.position + Vector3.up * 2f, incoming,
                           new Color(0.55f, 0.8f, 1f), " заблокировано");
+        GameMessages.PlayerHurt(incoming * blockDamageMultiplier, "щит");
 
         float remaining = incoming * blockDamageMultiplier;
 
@@ -381,6 +394,7 @@ public class PlayerResources : MonoBehaviour, IDamageable
             CurrentHealth -= remaining;
             healthRegenTimer = healthRegenDelay;
             onHealthChanged?.Invoke(CurrentHealth);
+            if (remaining > 0.01f) GameMessages.SubtitleOnce("wounded", "Вы ранены", 12f);
             if (CurrentHealth <= 0f)
                 Die();
         }
