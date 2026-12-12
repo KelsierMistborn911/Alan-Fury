@@ -36,13 +36,17 @@ public class CombatController3D : HumanoidCombat
         }
     }
 
+    // Игрок видит линию клинка вне удара (WeaponHitbox.ShowReady).
+    protected override bool BladeLineVisualAllowed => true;
+
     [Header("Игрок: захват цели")]
     public PlayerTargeting targeting;
 
     [Header("Игрок: клавиши")]
     public KeyCode blockKey = KeyCode.Mouse1;
     public KeyCode parryKey = KeyCode.F;
-    public KeyCode thrustKey = KeyCode.Q;
+    [Tooltip("Q занята панелью быстрых слотов (QuickSlotBar), поэтому выпад теперь на G.")]
+    public KeyCode thrustKey = KeyCode.G;
     public KeyCode swordToggleKey = KeyCode.Alpha1;
     public KeyCode shieldToggleKey = KeyCode.Alpha2;
     // sheathKey больше не используется — ForcePeace на зажатый Tab
@@ -179,7 +183,7 @@ public class CombatController3D : HumanoidCombat
             return;
         }
 
-        if (Input.GetKeyDown(thrustKey))
+        if (Input.GetKeyDown(thrustKey) && !QuickSlotBar.ClaimsKey(thrustKey))
         {
             TryThrust();
             return;
@@ -213,6 +217,8 @@ public class CombatController3D : HumanoidCombat
     void TickWeaponToggleInput()
     {
         if (IsAttacking) return;
+        // Режим заклинаний быстрых слотов (Q): цифры 1–4 не двигают меч/щит.
+        if (QuickSlotBar.CapturesDigits) return;
 
         if (Input.GetKeyDown(swordToggleKey))
         {

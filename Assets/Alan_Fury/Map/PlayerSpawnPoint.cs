@@ -14,6 +14,11 @@ public class PlayerSpawnPoint : MonoBehaviour
     [Tooltip("Игрок на сцене. Пусто — ищется по тегу Player или по имени.")]
     public Transform player;
     public bool playOnStart = true;
+    [Header("Не в деревьях")]
+    [Tooltip("Перед постановкой проверять клетку (MapGrid, ствол) и коллайдеры (Trees/Default); занято — ближайшее свободное место.")]
+    public bool avoidTrees = true;
+    [Tooltip("Насколько далеко искать свободное место от точки спавна, м.")]
+    public float treeSearchRadius = 8f;
 
     public static bool TryGetSpawnPose(out Vector3 position, out Quaternion rotation)
     {
@@ -73,6 +78,7 @@ public class PlayerSpawnPoint : MonoBehaviour
             var center = HexSpawnRequest.WorldCenter();
             Vector3 hexPos = Ground(new Vector3(center.x, center.y + 20f, center.z));
             if (hexPos.y < 0.5f) hexPos.y = center.y + 1.5f;
+            hexPos = ClearOfTrees(actor, hexPos);
             position = hexPos;
             rotation = actor != null ? actor.rotation : transform.rotation;
             if (actor != null)
@@ -96,6 +102,7 @@ public class PlayerSpawnPoint : MonoBehaviour
         }
 
         pos = snapToRoad ? Snap(pos) : Ground(pos);
+        pos = ClearOfTrees(actor, pos);
         position = pos;
         rotation = transform.rotation;
         transform.position = pos;
@@ -177,6 +184,18 @@ public class PlayerSpawnPoint : MonoBehaviour
         if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, groundProbe * 2f, ~0, QueryTriggerInteraction.Ignore))
             return hit.point + Vector3.up * 0.05f;
         return xz;
+    }
+
+    // Не ставить в ствол/коллайдер дерева: ближайшее свободное место (SpawnSafety, кольца до treeSearchRadius).
+    Vector3 ClearOfTrees(Transform actor, Vector3 pos)
+    {
+        if (!avoidTrees) return pos;
+        Vector3 safe = SpawnSafety.ClearPosFor(actor != null ? actor.gameObject : null, pos, treeSearchRadius, actor);
+        if (!SpawnSafety.LastFound)
+            Debug.LogWarning("PlayerSpawnPoint: свободного места в " + treeSearchRadius + " м не нашлось — спавн в исходной точке.", this);
+        else if ((safe - pos).sqrMagnitude > 0.01f)
+            Debug.Log("PlayerSpawnPoint: точка спавна в дереве/коллайдере, сдвинута на " + Vector3.Distance(safe, pos).ToString("0.0") + " м.", this);
+        return safe;
     }
 
     void Plant(Transform actor, Vector3 pos, Quaternion rot)

@@ -66,6 +66,16 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     [Tooltip("Угол от взгляда игрока, выше которого special считается «сзади» и получает приоритет (град).")]
     public float specialBehindAngle = 110f;
 
+    [Header("Не бить в спину")]
+    [Tooltip("Бьёт только спереди: волк в фронтальном конусе цели и цель в поле зрения волка. Бонусы «сзади» выключены.")]
+    public bool noBackstab = true;
+    [Tooltip("Полуугол фронтального конуса цели (град): AngleFromPlayerGaze не больше — можно бить.")]
+    [Range(70f, 90f)] public float frontConeHalfAngle = 80f;
+    [Tooltip("Цель должна быть в поле зрения волка: угол между взглядом волка и направлением на цель (град).")]
+    [Range(20f, 120f)] public float wolfAttackHalfAngle = 70f;
+    [Tooltip("Бить только ближе этой дистанции (м). 0 = авто: зона Engage (max(JumpRange, ManeuverDistance + 2)).")]
+    public float attackCloseRange = 0f;
+
     [Header("Фронт по лучу альфа→игрок")]
     [Tooltip("0 = целиться прямо на игрока; 1 = держаться на линии между игроком и альфой. Только для фронтовиков (не второго).")]
     [Range(0f, 1f)] public float frontLineBias = 0.6f;
@@ -423,7 +433,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
 
         // Таймер сектора: бонус для Skittish/Tense (не жёсткий стоп для всех).
         var mood = CurrentMood;
-        if (mood == WerewolfStats.CombatMood.Skittish || mood == WerewolfStats.CombatMood.Tense)
+        if (!noBackstab && (mood == WerewolfStats.CombatMood.Skittish || mood == WerewolfStats.CombatMood.Tense))
         {
             float need = mood == WerewolfStats.CombatMood.Skittish
                 ? behindAngle
@@ -609,6 +619,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     private bool MayAttackNow(float dist)
     {
         if (Driving) return false;
+        if (!FrontGateOpen(dist)) return false;
         var mood = CurrentMood;
         if (mood == WerewolfStats.CombatMood.Fleeish) return false;
 
@@ -666,8 +677,23 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         if (Time.time < _nextOutOfTurnTime) return false;
         if (combat == null || stats == null || !stats.HasEnough(combat.swipe.staminaCost)) return false;
         if (!outOfTurnNeedsOpening) return true;
-        bool behind = perception.AngleFromPlayerGaze >= specialBehindAngle;
-        return opportunity || behind;
+        return opportunity || BehindTarget;
+    }
+
+    /// <summary>«Сзади» для special/внеочередного. При noBackstab — всегда false (бонусов за спину нет).</summary>
+    private bool BehindTarget => !noBackstab && perception != null && perception.AngleFromPlayerGaze >= specialBehindAngle;
+
+    /// <summary>Базовая проверка «не бить в спину»: близко, волк во фронтальном конусе цели, цель в поле зрения волка.</summary>
+    private bool FrontGateOpen(float dist)
+    {
+        float close = attackCloseRange > 0f ? attackCloseRange : Mathf.Max(JumpRange, ManeuverDistance + 2f);
+        if (dist > close) return false;
+        if (!noBackstab) return true;
+        if (perception.AngleFromPlayerGaze > frontConeHalfAngle) return false;
+        Vector3 to = perception.PlayerPos - transform.position; to.y = 0f;
+        Vector3 fwd = transform.forward; fwd.y = 0f;
+        if (to.sqrMagnitude > 1e-4f && fwd.sqrMagnitude > 1e-4f && Vector3.Angle(fwd, to) > wolfAttackHalfAngle) return false;
+        return true;
     }
 
     private static float MoodAttackChance(WerewolfStats.CombatMood mood)
@@ -686,8 +712,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
     private float AttackCostFor(float dist)
     {
         if (combat == null) return 0f;
-        bool behind = perception != null && perception.AngleFromPlayerGaze >= specialBehindAngle;
-        if (behind && dist <= SpecialReach) return combat.special.staminaCost;
+        if (BehindTarget && dist <= SpecialReach) return combat.special.staminaCost;
         if (dist <= MeleeRange) return combat.swipe.staminaCost;
         return combat.jump.staminaCost;
     }
@@ -728,7 +753,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         if (outward.sqrMagnitude < 1e-4f) outward = -perception.PlayerForwardFlat;
         outward.Normalize();
         float reach = MeleeRange;
-        if (perception.AngleFromPlayerGaze >= specialBehindAngle)
+        if (BehindTarget)
             reach = Mathf.Min(reach, SpecialReach);
         return p + outward * (reach * 0.92f);
     }
@@ -792,7 +817,8 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
 
         Vector3 side = Vector3.Cross(Vector3.up, outward);
         float rearPull = _avoidFront ? 0.7f : 0.25f;
-        Vector3 toRear = -perception.PlayerForwardFlat;
+        // Не бить в спину: дрейф к фронту цели, а не к спине (иначе волк уходит туда, откуда бить нельзя).
+        Vector3 toRear = noBackstab ? perception.PlayerForwardFlat : -perception.PlayerForwardFlat;
         float sideSign = Vector3.Dot(outward, side) >= 0f ? 1f : -1f;
         if (_avoidFront) sideSign = Vector3.Dot(toRear, side) >= 0f ? 1f : -1f;
 
@@ -846,7 +872,7 @@ public class WerewolfAttackBrain : MonoBehaviour, WerewolfPackManager.IPackAgent
         // Без клинча: трусливый и любой волк без токена бьют только свипом с края досягаемости.
         bool skittish = mood == WerewolfStats.CombatMood.Skittish || !HasFrontRight;
 
-        bool behind = perception.AngleFromPlayerGaze >= specialBehindAngle;
+        bool behind = BehindTarget;
 
         // Сзади в упоре — укус за ногу. Дальше special не берём: надо подойти.
         // Трусливый не кусает и не хватает (клинч ему запрещён).

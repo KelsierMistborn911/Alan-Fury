@@ -270,9 +270,45 @@ public class NpcPerception : MonoBehaviour
         drawGizmos = true;
     }
 
+    /// <summary>Цель, назначенная стаей (Акер / Скамиус). Пока жива и активна — перебинд на ближайшего отключён.</summary>
+    public Transform ForcedTarget => ForcedTargetValid ? _forcedTarget : null;
+    private Transform _forcedTarget;
+
+    private bool ForcedTargetValid
+    {
+        get
+        {
+            if (_forcedTarget == null || !_forcedTarget.gameObject.activeInHierarchy) return false;
+            var res = _forcedTarget.GetComponent<PlayerResources>();
+            return res == null || res.IsAlive;
+        }
+    }
+
+    public void SetForcedTarget(Transform t)
+    {
+        _forcedTarget = t;
+        if (ForcedTargetValid && player != t) BindPlayer(t);
+    }
+
+    public void ClearForcedTarget()
+    {
+        _forcedTarget = null;
+    }
+
     void Update()
     {
-        if (player == null)
+        if (_forcedTarget != null && !ForcedTargetValid)
+        {
+            // Цель умерла / выключена — чистый откат к обычному выбору ближайшего.
+            _forcedTarget = null;
+            player = null;
+        }
+
+        if (_forcedTarget != null)
+        {
+            if (player != _forcedTarget) BindPlayer(_forcedTarget);
+        }
+        else if (player == null)
             ResolvePlayer();
         else if (PlayerRegistry.Instance != null && PlayerRegistry.Instance.Count > 0)
         {
@@ -459,6 +495,7 @@ public class NpcPerception : MonoBehaviour
             {
                 Transform t = reg.Players[i];
                 if (t == null) continue;
+                if (_forcedTarget != null && t != _forcedTarget) continue;
                 if (seen == null && CanSeeTarget(t))
                     seen = t;
 

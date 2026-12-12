@@ -5,7 +5,8 @@ public enum SpellId
     None = 0,
     SelfHealBurst = 1,
     LightPillar = 2,
-    BlindFlash = 3
+    BlindFlash = 3,
+    GravityBeam = 4
 }
 
 public static class SpellBook
@@ -22,6 +23,8 @@ public static class SpellBook
             return SpellId.LightPillar;
         if (a == SpellSign.Up && b == SpellSign.Up && c == SpellSign.Up)
             return SpellId.BlindFlash;
+        if (a == SpellSign.Left && b == SpellSign.Up && c == SpellSign.Left)
+            return SpellId.GravityBeam;
         return SpellId.None;
     }
 
@@ -34,6 +37,7 @@ public static class SpellBook
             case SpellId.SelfHealBurst: return "Сильное лечение";
             case SpellId.LightPillar: return "Столб света";
             case SpellId.BlindFlash: return "Вспышка";
+            case SpellId.GravityBeam: return "Гравилуч";
             default: return "—";
         }
     }
@@ -45,6 +49,7 @@ public static class SpellBook
             case SpellId.SelfHealBurst: return "↑ ← ↑";
             case SpellId.LightPillar: return "↓ ← →";
             case SpellId.BlindFlash: return "↑ ↑ ↑";
+            case SpellId.GravityBeam: return "← ↑ ←";
             default: return "";
         }
     }

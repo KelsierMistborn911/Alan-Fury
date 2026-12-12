@@ -37,6 +37,17 @@ public class PlayerLoadout : MonoBehaviour
             && currentShieldDurability > 0f;
     }
 
+    /// <summary>Щита нет, но основное оружие умеет блокировать само (WeaponData.canBlockWithoutShield, например алебарда).</summary>
+    public bool CanWeaponBlock()
+    {
+        if (HasShield()) return false;
+        var w = rightHandWeapon;
+        return !rightHandMagic && w != null && w.canBlockWithoutShield && !w.isRanged;
+    }
+
+    /// <summary>Есть чем блокировать: щит или оружие с блоком без щита.</summary>
+    public bool HasAnyBlock() => HasShield() || CanWeaponBlock();
+
     public float ShieldDurabilityPercent
     {
         get

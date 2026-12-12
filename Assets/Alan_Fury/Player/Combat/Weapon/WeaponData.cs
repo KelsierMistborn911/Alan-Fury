@@ -3,7 +3,7 @@ using UnityEngine;
 [CreateAssetMenu(fileName = "NewWeapon", menuName = "Combat/Weapon Data")]
 public class WeaponData : ScriptableObject
 {
-    public enum WeaponType { Sword, Shield, Spear, Axe, Dagger, Bow, Staff, Crossbow, Torch }
+    public enum WeaponType { Sword, Shield, Spear, Axe, Dagger, Bow, Staff, Crossbow, Torch, Halberd }
 
     [Header("Основное")]
     public WeaponType type;
@@ -106,6 +106,14 @@ public class WeaponData : ScriptableObject
     public float maxDurability = 100f;
     [Tooltip("Множитель окна блока (задел под будущую настройку).")]
     public float blockWindowMult = 1.2f;
+
+    [Header("Блок без щита (древко / клинок)")]
+    [Tooltip("Можно держать блок самим оружием, если щита нет (алебарда, посох). По умолчанию выкл. — меч без щита не блокирует, как раньше.")]
+    public bool canBlockWithoutShield = false;
+    [Tooltip("Доля пула обороны (PlayerResources.maxGuard), которая работает при блоке оружием. 0.5 = блок держит вдвое меньше, чем щит.")]
+    [Range(0.1f, 1f)] public float weaponBlockGuardMult = 0.5f;
+    [Tooltip("Доля входящего урона, которая проходит в блок оружием (у щита — PlayerResources.blockDamageMultiplier, обычно 0.5).")]
+    [Range(0f, 1f)] public float weaponBlockDamageMult = 0.7f;
 
     [Header("Слои")]
     public LayerMask targetLayers;

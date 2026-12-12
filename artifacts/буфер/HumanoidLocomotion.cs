@@ -252,6 +252,8 @@ public class HumanoidLocomotion : MonoBehaviour
 
     private bool _isDodging;
     private bool _isRolling;
+    private Quaternion _rollLockRotation;
+    private bool _rollRotationLocked;
     private float _maneuverTimer;
     private float _maneuverSpeed;
     private Vector3 _maneuverDir;
@@ -475,6 +477,7 @@ public class HumanoidLocomotion : MonoBehaviour
 
     public void SnapRotationToTarget(Vector3 targetPosition)
     {
+        if (_isRolling) return; // во время переката поворот заблокирован
         Vector3 look = targetPosition - transform.position;
         look.y = 0f;
         if (look.sqrMagnitude > 0.01f)
@@ -551,11 +554,10 @@ public class HumanoidLocomotion : MonoBehaviour
         SetupLockManeuver(false);
         StartManeuver(rollSpeed, rollDuration, ref _isRolling, ref _lastRollTime);
         if (Combat != null) Combat.ClearTarget();
-        if (_maneuverDir.sqrMagnitude > 0.01f)
-        {
-            transform.rotation = Quaternion.LookRotation(_maneuverDir);
-            _yawVel = 0f;
-        }
+        // Перекат: направление взгляда не меняем — держим исходный поворот до конца переката.
+        _rollLockRotation = transform.rotation;
+        _rollRotationLocked = true;
+        _yawVel = 0f;
         ApplyManeuverAnimDirection(_maneuverDir);
         if (animator != null)
         {
@@ -624,6 +626,7 @@ public class HumanoidLocomotion : MonoBehaviour
     {
         if (IsDead)
         {
+            _rollRotationLocked = false;
             ApplyGravity();
             return;
         }
@@ -638,9 +641,11 @@ public class HumanoidLocomotion : MonoBehaviour
 
         if (_isDodging || _isRolling)
         {
+            HoldRollRotation();
             ApplyGravity();
             return;
         }
+        _rollRotationLocked = false;
 
         TickRoughTerrain();
         ApplyGait();
@@ -796,6 +801,15 @@ public class HumanoidLocomotion : MonoBehaviour
             flat *= mult;
         }
         return new Vector3(flat.x, delta.y, flat.z);
+    }
+
+    /// <summary>Пока идёт перекат — жёстко держим поворот, который был в момент старта переката.</summary>
+    void HoldRollRotation()
+    {
+        if (!_isRolling || !_rollRotationLocked) return;
+        if (transform.rotation != _rollLockRotation)
+            transform.rotation = _rollLockRotation;
+        _yawVel = 0f;
     }
 
     void TickManeuver()

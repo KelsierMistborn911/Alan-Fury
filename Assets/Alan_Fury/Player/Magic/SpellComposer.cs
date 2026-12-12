@@ -50,6 +50,7 @@ public class SpellComposer : MonoBehaviour
         if (caster == null) caster = GetComponent<SpellController>();
         if (caster == null) caster = gameObject.AddComponent<SpellController>();
         if (GetComponent<SpellHud>() == null) gameObject.AddComponent<SpellHud>();
+        if (GetComponent<QuickSlotBar>() == null) gameObject.AddComponent<QuickSlotBar>();
         BuildCrystal();
     }
 
@@ -71,9 +72,10 @@ public class SpellComposer : MonoBehaviour
             return;
         }
 
-        bool tap4 = Input.GetKeyDown(composeKey)
+        // Строка заклинаний быстрых слотов (Q) забирает цифры 1–4 себе.
+        bool tap4 = !QuickSlotBar.CapturesDigits && (Input.GetKeyDown(composeKey)
             || Input.GetKeyDown(KeyCode.Alpha4)
-            || Input.GetKeyDown(KeyCode.Keypad4);
+            || Input.GetKeyDown(KeyCode.Keypad4));
 
         if (tap4)
         {

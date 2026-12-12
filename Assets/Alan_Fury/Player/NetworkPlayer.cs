@@ -56,6 +56,8 @@ public class NetworkPlayer : NetworkBehaviour
         {
             var center = HexSpawnRequest.WorldCenter();
             pos = new Vector3(center.x, center.y + 1.5f, center.z);
+            // центр гекса может попасть в ствол — ближайшее свободное место
+            pos = SpawnSafety.ClearPosFor(gameObject, pos, 8f, transform);
         }
         else if (!PlayerSpawnPoint.TryGetSpawnPose(out pos, out rot))
             return;

@@ -249,6 +249,8 @@ GameObject:
   - component: {fileID: 4824334992243338443}
   - component: {fileID: 7904059381815620236}
   - component: {fileID: 4151050063159446848}
+  - component: {fileID: 8530161931892001792}
+  - component: {fileID: 7391846205517320948}
   - component: {fileID: -569320717972397483}
   - component: {fileID: 5959815558790199976}
   - component: {fileID: 1795750833806650394}
@@ -328,49 +330,49 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   walk:
-    speed: 5
-    acceleration: 25
-    deceleration: 30
+    speed: 4.6
+    acceleration: 20
+    deceleration: 24
     stepDistance: 0.8
     stepDuration: 0.44
     stepFrequency: 2.25
     stepHop: 0.04
   run:
-    speed: 7.8
-    acceleration: 18
-    deceleration: 14
+    speed: 6.8
+    acceleration: 14
+    deceleration: 12
     stepDistance: 1.5
     stepDuration: 0.23
     stepFrequency: 2.7
     stepHop: 0.12
   sprint:
-    speed: 12
-    acceleration: 12
-    deceleration: 6
+    speed: 9.5
+    acceleration: 10
+    deceleration: 8
     stepDistance: 2
     stepDuration: 0.17
     stepFrequency: 3.6
     stepHop: 0.06
   combatWalk:
-    speed: 7
-    acceleration: 15
-    deceleration: 22
-    stepDistance: 1
-    stepDuration: 0.23
+    speed: 4.2
+    acceleration: 14
+    deceleration: 20
+    stepDistance: 0.75
+    stepDuration: 0.3
     stepFrequency: 1
     stepHop: 0.04
   combatRun:
-    speed: 8
-    acceleration: 18
-    deceleration: 14
+    speed: 6.5
+    acceleration: 14
+    deceleration: 12
     stepDistance: 1
-    stepDuration: 0.23
+    stepDuration: 0.26
     stepFrequency: 1
     stepHop: 0.04
   combatSprint:
-    speed: 13
-    acceleration: 12
-    deceleration: 6
+    speed: 9.5
+    acceleration: 10
+    deceleration: 8
     stepDistance: 2
     stepDuration: 0.18
     stepFrequency: 4
@@ -403,20 +405,20 @@ MonoBehaviour:
   backAngle: 135
   strafeSpeedMultiplier: 0.8
   backSpeedMultiplier: 0.6
-  combatStrafeMultiplier: 1.22
-  combatBackMultiplier: 0.95
-  dodgeSpeed: 9
-  dodgeDuration: 0.4
-  dodgeCooldown: 0.6
+  combatStrafeMultiplier: 1
+  combatBackMultiplier: 0.85
+  dodgeSpeed: 8.6
+  dodgeDuration: 0.45
+  dodgeCooldown: 0.7
   dodgeSteerDegrees: 180
-  dodgeExitCarry: 0.35
-  dodgeInvuln: 0.1
+  dodgeExitCarry: 0.3
+  dodgeInvuln: 0.15
   dodgeAssistMin: 1.2
-  dodgeAssistMax: 3.2
+  dodgeAssistMax: 3
   dodgeAssistMargin: 0.4
-  rollSpeed: 15
-  rollDuration: 0.6
-  rollCooldown: 1
+  rollSpeed: 7.5
+  rollDuration: 0.7
+  rollCooldown: 1.2
   teleportDistance: 11
   investiture: {fileID: 0}
   vaultLayers:
@@ -572,7 +574,7 @@ MonoBehaviour:
   targeting: {fileID: 0}
   blockKey: 324
   parryKey: 102
-  thrustKey: 113
+  thrustKey: 103
   swordToggleKey: 49
   shieldToggleKey: 50
 --- !u!136 &2234283485029094733
@@ -2534,3 +2536,35 @@ MonoBehaviour:
   noticeThreshold: 0
   rescanInterval: 1
   showOpenWhenNotSneaking: 0
+--- !u!114 &8530161931892001792
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6846430933918887357}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e34b73e2bc15e1895ad5ac12cf8067f6, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  openKey: 111
+  cancelKey: 27
+  deadZonePixels: 30
+  radiusPixels: 150
+  itemSize: {x: 150, y: 34}
+  fontSize: 16
+  locomotion: {fileID: 2045750287254660310}
+--- !u!114 &7391846205517320948
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6846430933918887357}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8e845f0affcdf525527c6c2bc3606422, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  toggleKey: 113

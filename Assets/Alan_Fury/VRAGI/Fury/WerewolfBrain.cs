@@ -400,10 +400,10 @@ public class WerewolfBrain : MonoBehaviour
 
     void Provoke()
     {
-        bool fresh = !Provoked;
         _provokedUntil = Time.time + provokeMemory;
         var pack = WerewolfPackManager.Instance;
-        if (fresh && pack != null) pack.ReportProvoked(transform.position);
+        // Каждый раз (не только свежий): флаг стаи ProvokedByPrey мог сброситься, пока волк ещё помнит обиду.
+        if (pack != null) pack.ReportProvoked(transform.position, perception != null ? perception.player : null);
     }
 
     /// <summary>Решение при lock.
@@ -420,6 +420,8 @@ public class WerewolfBrain : MonoBehaviour
         bool inside = pack.PlayerInTerritory || pack.IsInTerritory(pp);
         bool hunter = pack.IsHunter(transform);
         var v = pack.Verdict;
+        // Жертва напала на стаю: внутри территории и охотники снаружи — в бой сразу (без кружения).
+        if (pack.ProvokedByPrey && (inside || hunter)) return true;
 
         if (!inside)
         {

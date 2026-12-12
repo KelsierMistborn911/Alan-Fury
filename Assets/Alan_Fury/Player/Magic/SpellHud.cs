@@ -19,6 +19,7 @@ public class SpellHud : MonoBehaviour
     public Texture healIcon;
     public Texture pillarIcon;
     public Texture flashIcon;
+    public Texture beamIcon;
 
     int _x;
     Texture2D _black;
@@ -41,7 +42,7 @@ public class SpellHud : MonoBehaviour
         EnsureStyles();
 
         bool composing = composer != null && composer.IsComposing;
-        int h = composing ? 430 : 360;
+        int h = composing ? 470 : 400;
         _x = Screen.width - width - right;
         GUI.Box(new Rect(_x, top, width, h), GUIContent.none, _box);
 
@@ -63,6 +64,18 @@ public class SpellHud : MonoBehaviour
         DrawKnown(ref y, healIcon, "↑←↑  лечение");
         DrawKnown(ref y, pillarIcon, "↓←→  столб");
         DrawKnown(ref y, flashIcon, "↑↑↑  вспышка");
+        DrawKnown(ref y, beamIcon, "←↑←  гравилуч  (ЛКМ клик / держать — копить)");
+        var beam = caster != null ? caster.ActiveBeam : null;
+        if (beam != null)
+        {
+            bool byCompanion = beam.GetComponent<SkamiusBrain>() != null;
+            string st = (byCompanion ? "гравилуч Скамиуса: заряды " : "гравилуч: заряды ") + beam.Charges + "/" + beam.MaxCharges;
+            if (beam.Charges < beam.MaxCharges) st += "  (след. заряд " + Mathf.RoundToInt(beam.ChargeRefill01 * 100f) + "%)";
+            if (beam.IsCharging) st += "   копит: " + beam.ChargeLevel + "  (ПКМ — отмена)";
+            else if (beam.IsFiring) st += "   луч!";
+            GUI.Label(new Rect(_x + 8, y, width - 16, 18), st, beam.IsCharging ? _title : _dim);
+            y += 20;
+        }
         y += 8;
         if (caster != null && caster.IsAiming)
         {
@@ -162,6 +175,7 @@ public class SpellHud : MonoBehaviour
         if (id == SpellId.SelfHealBurst) t = healIcon;
         else if (id == SpellId.LightPillar) t = pillarIcon;
         else if (id == SpellId.BlindFlash) t = flashIcon;
+        else if (id == SpellId.GravityBeam) t = beamIcon;
         return t != null ? t : _black;
     }
 

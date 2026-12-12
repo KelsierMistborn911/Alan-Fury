@@ -29,6 +29,21 @@ public class SpellController : MonoBehaviour
     public float flashFear = 25f;
     public float flashGhostDamage = 8f;
 
+    [Header("Гравилуч ←↑←")]
+    [Tooltip("Пусто — найдётся или добавится на этом объекте. Заряды, урон, импульс — в самом GravityBeam.")]
+    public GravityBeam gravityBeam;
+    [Tooltip("Быстрый слот «Луч» (SkamiusBeamLink, QuickSlotBar Q1) включён: ЛКМ стреляет лучом Скамиуса (из его рук, его мана и заряды). Скамиуса нет — луч из рук Акера.")]
+    public bool beamSlotUsesSkamius = true;
+    [Tooltip("Мана формулы для луча из быстрого слота (как manaCost слота Q1).")]
+    public float beamSlotMana = 15f;
+
+    SkamiusBrain _beamBrain;
+    float _nextBeamBrainLookup;
+    GravityBeam _activeBeam;
+
+    /// <summary>Луч, которым сейчас управляет ЛКМ (Скамиуса или свой) — для HUD.</summary>
+    public GravityBeam ActiveBeam => _activeBeam != null ? _activeBeam : gravityBeam;
+
     public bool IsAiming { get; private set; }
     public SpellChannel AimChannel { get; private set; }
 
@@ -51,10 +66,86 @@ public class SpellController : MonoBehaviour
         if (mapGrid == null) mapGrid = FindObjectOfType<MapGrid>();
         _cam = Camera.main;
         _anim = GetComponent<Animator>();
+        if (gravityBeam == null) gravityBeam = GetComponent<GravityBeam>();
+        if (gravityBeam == null) gravityBeam = gameObject.AddComponent<GravityBeam>();
+        gravityBeam.onFired += OnBeamFired;
+    }
+
+    void OnDestroy()
+    {
+        if (gravityBeam != null) gravityBeam.onFired -= OnBeamFired;
+    }
+
+    void OnBeamFired(int charges)
+    {
+        FireAnim("SpellCast");
+    }
+
+    void CancelBeamCharge()
+    {
+        if (gravityBeam != null && gravityBeam.IsCharging) gravityBeam.CancelCharge();
+        if (_activeBeam != null && _activeBeam != gravityBeam && _activeBeam.IsCharging) _activeBeam.CancelCharge();
+    }
+
+    GravityBeam ResolveSlotBeam()
+    {
+        if (beamSlotUsesSkamius)
+        {
+            if ((_beamBrain == null || !_beamBrain.isActiveAndEnabled) && Time.time >= _nextBeamBrainLookup)
+            {
+                _nextBeamBrainLookup = Time.time + 1f;
+                _beamBrain = FindObjectOfType<SkamiusBrain>();
+            }
+            if (_beamBrain != null && _beamBrain.isActiveAndEnabled && !_beamBrain.IsDeadOrDown)
+            {
+                var b = _beamBrain.EnsureBeam();
+                if (b != null) return b;
+            }
+        }
+        return gravityBeam;
+    }
+
+    // Тот же ввод, что у формулы в руке, но для луча из быстрого слота.
+    void TickSlotBeamInput()
+    {
+        var beam = ResolveSlotBeam();
+        if (beam == null) return;
+        if (_activeBeam != null && _activeBeam != beam && _activeBeam.IsCharging) _activeBeam.CancelCharge();
+        _activeBeam = beam;
+        if (!beam.IsCharging)
+        {
+            if (Input.GetMouseButtonDown(0))
+            {
+                if (beam != gravityBeam && beam.IsFiring)
+                    return;
+                if (beam.BeginCharge(beamSlotMana) && beam != gravityBeam)
+                    GameMessages.SubtitleOnce("gravbeam-skamius", "Скамиус копит гравилуч", 6f);
+            }
+            return;
+        }
+        if (Input.GetMouseButtonDown(1)) { beam.CancelCharge(); return; }
+        if (Input.GetMouseButtonUp(0) || !Input.GetMouseButton(0)) beam.Release();
+    }
+
+    // ЛКМ: нажал — копит (1 заряд сразу), держит — +1 заряд каждые chargeStepSeconds, отпустил — выстрел. ПКМ — отмена.
+    void TickBeamInput(SpellChannel ch)
+    {
+        if (gravityBeam == null) return;
+        var bind = slots.Get(ch);
+        float invested = bind.manaInvested > 0f ? bind.manaInvested : 15f;
+        if (!gravityBeam.IsCharging)
+        {
+            if (Input.GetMouseButtonDown(0)) gravityBeam.BeginCharge(invested);
+            return;
+        }
+        if (Input.GetMouseButtonDown(1)) { gravityBeam.CancelCharge(); return; }
+        if (Input.GetMouseButtonUp(0) || !Input.GetMouseButton(0)) gravityBeam.Release();
     }
 
     public bool BlocksMelee =>
-        (slots != null && slots.IsHandMagicDrawn && (composer == null || !composer.IsComposing)) || IsAiming;
+        (slots != null && slots.IsHandMagicDrawn && (composer == null || !composer.IsComposing)) || IsAiming
+        || (gravityBeam != null && gravityBeam.IsBusy)
+        || (SkamiusBeamLink.Active && (slots == null || !slots.IsHandMagicDrawn));
 
     public void BeginUse(SpellChannel ch)
     {
@@ -101,6 +192,7 @@ public class SpellController : MonoBehaviour
         if (resources != null && resources.IsDead)
         {
             CancelAim();
+            CancelBeamCharge();
             return;
         }
         // Набор знаков — не кастуем. Фокус в руке после записи формулы — кастуем.
@@ -109,6 +201,7 @@ public class SpellController : MonoBehaviour
             && !composer.FormulaComplete)
         {
             CancelAim();
+            CancelBeamCharge();
             return;
         }
 
@@ -134,15 +227,29 @@ public class SpellController : MonoBehaviour
         TryAutoAim(SpellChannel.Hand1);
         TryAutoAim(SpellChannel.Hand2);
 
+        bool beamInHand = false;
         if (slots.IsDrawn(SpellChannel.Hand1) || slots.IsDrawn(SpellChannel.Hand2))
         {
             var ch = slots.IsDrawn(SpellChannel.Hand1) ? SpellChannel.Hand1 : SpellChannel.Hand2;
             var id = SpellBook.Resolve(slots.Get(ch).signs);
-            if (!SpellBook.NeedsGroundAim(id) && Input.GetMouseButtonDown(0))
+            if (id == SpellId.GravityBeam)
+            {
+                beamInHand = true;
+                TickBeamInput(ch);
+            }
+            else if (!SpellBook.NeedsGroundAim(id) && Input.GetMouseButtonDown(0))
                 CastFromSlot(ch);
+            _activeBeam = gravityBeam;
         }
+        else if (SkamiusBeamLink.Active)
+        {
+            beamInHand = true;
+            TickSlotBeamInput();
+        }
+        else _activeBeam = null;
+        if (!beamInHand) CancelBeamCharge();
 
-        if (slots.HasBinding(SpellChannel.Voice) &&
+        if (slots.HasBinding(SpellChannel.Voice) && !QuickSlotBar.CapturesDigits &&
             (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3)))
         {
             var id = SpellBook.Resolve(slots.Get(SpellChannel.Voice).signs);
@@ -240,6 +347,13 @@ public class SpellController : MonoBehaviour
         if (id == SpellId.None) return;
 
         float cost = bind.manaInvested > 0f ? bind.manaInvested : 15f;
+        if (id == SpellId.GravityBeam)
+        {
+            // Голос (3) — одиночный выстрел на 1 заряд в сторону курсора; мана — за заряд, внутри GravityBeam.
+            if (gravityBeam != null) gravityBeam.FireNow(1, cost);
+            CancelAim();
+            return;
+        }
         if (resources != null && !resources.HasMana(cost)) return;
         if (resources != null) resources.SpendMana(cost);
 
@@ -258,6 +372,36 @@ public class SpellController : MonoBehaviour
         FireAnim("SpellCast");
         if (id == SpellId.SelfHealBurst) FireAnim("Heal");
         CancelAim();
+    }
+
+    /// <summary>
+    /// Мгновенный каст по id без записанной формулы (быстрые слоты Q1–Q4).
+    /// Тратит ману, столб ставится в клетку под курсором. false — не хватило маны / мёртв.
+    /// </summary>
+    public bool CastQuick(SpellId id, float manaCost)
+    {
+        if (id == SpellId.None) return false;
+        if (resources != null && resources.IsDead) return false;
+        float cost = manaCost > 0f ? manaCost : 15f;
+        if (resources != null && !resources.HasMana(cost)) return false;
+        if (resources != null) resources.SpendMana(cost);
+
+        switch (id)
+        {
+            case SpellId.SelfHealBurst:
+                CastHeal(cost);
+                break;
+            case SpellId.LightPillar:
+                _preview = new Vector2Int[0];
+                CastPillar(cost);
+                break;
+            case SpellId.BlindFlash:
+                CastFlash(cost);
+                break;
+        }
+        FireAnim("SpellCast");
+        if (id == SpellId.SelfHealBurst) FireAnim("Heal");
+        return true;
     }
 
     void CastHeal(float invested)

@@ -10,7 +10,10 @@ using UnityEngine;
 ///   • Раздаёт СЛОТЫ атаки по требованиям (здоровье, страх): держатель остаётся в слоте,
 ///     пока проходит требования — периодической пересборки ролей нет. Ранен или напуган →
 ///     слот уходит целому. Никто не годится → слот остаётся ПУСТЫМ, стая давит меньшим числом.
-///   • Последний слот при maxAttackers≥3 — Orbit: только обход, роль ротируется.
+///   • Две цели: Акер и Скамиус. Волки в контакте делятся между ними (_targetOf), на каждую —
+///     до maxAttackersPerTarget атакующих, остальные кружат. Атака — только после circleBeforeAttack
+///     секунд кружения с момента, как кольцо собралось, или сразу, если жертва напала первой (ProvokedByPrey).
+///   • Orbit-слот (обход со спины) выключен по умолчанию (useOrbitSlot): все атакующие бьют спереди.
 ///   • Держит ОДИН токен фронт-атаки: фронтовики бьют по очереди, чтобы не попасть друг в друга.
 ///   • Считает расталкивание для всей стаи одним проходом (SeparationFor) — волкам не нужен
 ///     свой Physics.OverlapSphere каждый кадр.
@@ -130,10 +133,17 @@ public class WerewolfPackManager : MonoBehaviour
     public Transform alphaTransform;
     [Tooltip("Полуугол веера выхода из-за альфы (град). 40 = узкий веер 'выбегают из-за неё'.")]
     public float spawnArcHalfAngle = 40f;
+    [Tooltip("Не ставить волков в деревья: проверка клетки (MapGrid, ствол) и коллайдеров (Trees/Default), занято — ближайшее свободное место.")]
+    public bool avoidTreesOnSpawn = true;
+    [Tooltip("Насколько далеко искать свободное место для волка, м.")]
+    public float treeSearchRadius = 6f;
 
     [Header("Слоты атаки")]
-    [Tooltip("Сколько волков одновременно в роли Attack. Остальные — Surround.")]
-    public int maxAttackers = 3;
+    [Tooltip("Сколько волков одновременно атакуют ОДНУ цель (Акер и Скамиус — по отдельности). Остальные — Surround.")]
+    [UnityEngine.Serialization.FormerlySerializedAs("maxAttackers")]
+    public int maxAttackersPerTarget = 3;
+    [Tooltip("Старый режим: последний слот Акера — Orbit (обход со спины). Выключен: все атакующие бьют спереди.")]
+    public bool useOrbitSlot = false;
     [Tooltip("Как часто проверять требования слотов (сек). Слот меняется только если держатель перестал подходить или освободился — периодической пересортировки нет.")]
     public float slotCheckInterval = 6f;
 
@@ -148,6 +158,20 @@ public class WerewolfPackManager : MonoBehaviour
     public float slotLockTime = 3f;
     [Tooltip("Как долго один волк держит роль обхода (третий слот), прежде чем она уйдёт другому.")]
     public float orbitRoleDuration = 8f;
+
+    [Header("Две цели и кружение перед атакой")]
+    [Tooltip("Как часто перераспределять волков между Акером и Скамиусом и проверять кольцо (сек).")]
+    public float targetCheckInterval = 0.5f;
+    [Tooltip("Через сколько секунд без контакта волк забывает назначенную цель (сек).")]
+    public float targetForgetTime = 5f;
+    [Tooltip("Сколько секунд кружить, прежде чем отдать слоты атаки (отсчёт — с момента, как кольцо собралось).")]
+    public float circleBeforeAttack = 60f;
+    [Tooltip("Сколько волков должно стоять в кольце, чтобы оно считалось собранным. Волков в контакте меньше — хватит всех.")]
+    public int ringFormedMinWolves = 3;
+    [Tooltip("Волк «в кольце», если он ближе к своей цели, чем preferredDistance окружения + этот запас (м).")]
+    public float ringFormedSlack = 6f;
+    [Tooltip("Через сколько секунд без контакта кружение и «жертва напала» сбрасываются (сек).")]
+    public float contactResetTime = 5f;
 
     [Header("Кольцо окружения")]
     [Tooltip("Доля окружающих, встающих в переднюю дугу со стороны альфы. Остальные — фланги и спина.")]
@@ -314,6 +338,27 @@ public class WerewolfPackManager : MonoBehaviour
     // null в ячейке = слот пуст (никто не прошёл требования — стая давит меньшим числом).
     private readonly List<IPackAgent> _attackSlots = new List<IPackAgent>();
     private readonly List<float> _slotLockedUntil = new List<float>();
+    // Слоты идут группами по maxAttackersPerTarget: группа 0 — Акер, группа 1 — Скамиус.
+
+    // Две цели: кто из волков на кого назначен, когда последний раз был в контакте.
+    public Transform AkerTarget { get; private set; }
+    public Transform SkamiusTarget { get; private set; }
+    private readonly Dictionary<IPackAgent, Transform> _targetOf = new Dictionary<IPackAgent, Transform>();
+    private readonly Dictionary<IPackAgent, float> _lastContactAt = new Dictionary<IPackAgent, float>();
+    private readonly List<IPackAgent> _targetDrop = new List<IPackAgent>();
+    private float _targetTimer;
+
+    // Кружение: с какого времени кольцо собрано (0 — нет), жертва напала первой.
+    private float _circleSince;
+    private float _noContactSince = -1f;
+    private bool _preyProvoked;
+    private bool _attacksWereOpen;
+    /// <summary>Акер или Скамиус напали первыми — атака без ожидания кружения.</summary>
+    public bool ProvokedByPrey => _preyProvoked;
+    /// <summary>Сколько секунд уже кружат (0 — кольцо ещё не собрано).</summary>
+    public float CircleElapsed => _circleSince > 0f ? Time.time - _circleSince : 0f;
+    /// <summary>Можно раздавать слоты атаки: жертва напала или кружение длилось circleBeforeAttack.</summary>
+    public bool MayStartAttacks => _preyProvoked || (_circleSince > 0f && Time.time - _circleSince >= circleBeforeAttack);
 
     // Секторы окружения: волк → границы угла в градусах (мировой Atan2(z, x), как в SurroundBrain).
     private readonly Dictionary<Transform, Vector2> _sectors = new Dictionary<Transform, Vector2>();
@@ -451,6 +496,7 @@ public class WerewolfPackManager : MonoBehaviour
     void SpawnAlphaAt(Vector3 pos)
     {
         if (alphaTransform != null || alphaPrefab == null) return;
+        pos = TreeSafe(alphaPrefab, pos);
         var go = Instantiate(alphaPrefab, pos, Quaternion.identity);
         go.name = "Alfa";
         var cc = go.GetComponent<CharacterController>();
@@ -539,6 +585,7 @@ public class WerewolfPackManager : MonoBehaviour
             var pos = TerritorySpawnPoint(i);
             if (stream != null)
                 pos.y = stream.HeightAtWorld(pos.x, pos.z) + 1.5f;
+            pos = TreeSafe(wolfPrefab, pos);
             var wolf = Instantiate(wolfPrefab, pos, Quaternion.identity);
             var cc = wolf.GetComponent<CharacterController>();
             if (cc != null) cc.enabled = false;
@@ -596,6 +643,7 @@ public class WerewolfPackManager : MonoBehaviour
             }
         }
 
+        pos = TreeSafe(wolfPrefab, pos);
         Vector3 look = origin - pos;
         look.y = 0f;
         Quaternion rot = look.sqrMagnitude > 0.0001f
@@ -646,6 +694,7 @@ public class WerewolfPackManager : MonoBehaviour
         }
 
         TickPackFear(Time.deltaTime);
+        TickTargets(Time.deltaTime);
 
         _slotTimer -= Time.deltaTime;
         if (_slotTimer <= 0f)
@@ -669,7 +718,7 @@ public class WerewolfPackManager : MonoBehaviour
         TickAlphaBurn(Time.deltaTime);
     }
 
-    int OrbitSlotIndex => maxAttackers >= 3 ? maxAttackers - 1 : -1;
+    int OrbitSlotIndex => useOrbitSlot && maxAttackersPerTarget >= 3 ? maxAttackersPerTarget - 1 : -1;
 
     bool IsOrbitSlot(int slot) => slot >= 0 && slot == OrbitSlotIndex;
 
@@ -721,10 +770,10 @@ public class WerewolfPackManager : MonoBehaviour
             var w = _attackSlots[i];
             if (w == null || w == current || !w.IsAlive) continue;
             if (!w.CanRotateRole) continue;
-            if (!Qualifies(w, out _)) continue;
+            if (!Qualifies(w, AkerTarget, out _)) continue;
             return w;
         }
-        return PickBestFree();
+        return PickBestFree(AkerTarget);
     }
 
     /// <summary>Годится ли волк в атакующие. Причина отказа возвращается для лога.</summary>
@@ -740,8 +789,31 @@ public class WerewolfPackManager : MonoBehaviour
         return true;
     }
 
-    private float DistToPlayerSqr(IPackAgent w) =>
-        (w.Transform.position - player.position).sqrMagnitude;
+    /// <summary>Годится в атакующие именно этой цели: общие требования + назначен на неё.</summary>
+    private bool Qualifies(IPackAgent w, Transform target, out string reason)
+    {
+        if (!Qualifies(w, out reason)) return false;
+        if (target == null) { reason = "нет цели"; return false; }
+        if (TargetOf(w) != target) { reason = "другая цель"; return false; }
+        return true;
+    }
+
+    /// <summary>Дистанция до СВОЕЙ цели (Акер или Скамиус).</summary>
+    private float DistToTargetSqr(IPackAgent w)
+    {
+        var t = TargetOf(w);
+        return t != null ? (w.Transform.position - t.position).sqrMagnitude : float.MaxValue;
+    }
+
+    /// <summary>Цель волка: назначенная стаей, иначе Акер (или player для старой логики).</summary>
+    public Transform TargetOf(IPackAgent w)
+    {
+        if (w != null && _targetOf.TryGetValue(w, out var t) && t != null) return t;
+        return AkerTarget != null ? AkerTarget : player;
+    }
+
+    private Transform SlotTarget(int slot) =>
+        slot / Mathf.Max(1, maxAttackersPerTarget) == 0 ? (AkerTarget != null ? AkerTarget : player) : SkamiusTarget;
 
     /// <summary>
     /// Проверка слотов атаки. В отличие от старых ролей НЕ пересобирает всё заново:
@@ -752,11 +824,13 @@ public class WerewolfPackManager : MonoBehaviour
     private void UpdateSlots()
     {
         PruneDead();
-        if (player == null) return;
+        if (player == null && AkerTarget == null) return;
 
-        // Подгоняем число слотов под maxAttackers (меняется в инспекторе на лету).
-        while (_attackSlots.Count < maxAttackers) { _attackSlots.Add(null); _slotLockedUntil.Add(0f); }
-        while (_attackSlots.Count > maxAttackers)
+        // Подгоняем число слотов: по maxAttackersPerTarget на Акера и на Скамиуса (меняется в инспекторе на лету).
+        int slotCount = Mathf.Max(0, maxAttackersPerTarget) * 2;
+        bool attacks = MayStartAttacks;
+        while (_attackSlots.Count < slotCount) { _attackSlots.Add(null); _slotLockedUntil.Add(0f); }
+        while (_attackSlots.Count > slotCount)
         {
             int last = _attackSlots.Count - 1;
             if (_attackSlots[last] != null) Demote(_attackSlots[last]);
@@ -768,8 +842,10 @@ public class WerewolfPackManager : MonoBehaviour
         {
             var holder = _attackSlots[i];
             if (holder == null) continue;
-            if (!Qualifies(holder, out string why))
+            string why = null;
+            if (!attacks || !Qualifies(holder, SlotTarget(i), out why))
             {
+                if (!attacks) why = "кружение";
                 Log($"Слот атаки {i}: {Name(holder)} отдал слот ({why})");
                 Demote(holder);
                 _attackSlots[i] = null;
@@ -777,27 +853,28 @@ public class WerewolfPackManager : MonoBehaviour
         }
 
         // 2. Пустые слоты заполняем лучшим из свободных (ближайший к цели).
-        for (int i = 0; i < _attackSlots.Count; i++)
+        // Пока идёт кружение (60 с с момента, как кольцо собралось) — слоты пустые, все в Surround.
+        for (int i = 0; i < _attackSlots.Count && attacks; i++)
         {
             if (_attackSlots[i] != null) continue;
-            var cand = PickBestFree();
+            var cand = PickBestFree(SlotTarget(i));
             if (cand == null) continue;      // никто не годится — слот остаётся пустым
             Assign(cand, i);
         }
 
         // 3. Перехват: свободный волк заметно ближе держателя — забирает слот.
         // Запас slotStealMargin и лок slotLockTime не дают слоту прыгать между равными.
-        for (int i = 0; i < _attackSlots.Count; i++)
+        for (int i = 0; i < _attackSlots.Count && attacks; i++)
         {
             if (IsOrbitSlot(i)) continue; // орбита крутится своим таймером, не крадётся по дистанции
             var holder = _attackSlots[i];
             if (holder == null || Time.time < _slotLockedUntil[i]) continue;
 
-            var cand = PickBestFree();
+            var cand = PickBestFree(SlotTarget(i));
             if (cand == null) continue;
 
-            float dHolder = Mathf.Sqrt(DistToPlayerSqr(holder));
-            float dCand = Mathf.Sqrt(DistToPlayerSqr(cand));
+            float dHolder = Mathf.Sqrt(DistToTargetSqr(holder));
+            float dCand = Mathf.Sqrt(DistToTargetSqr(cand));
             if (dCand + slotStealMargin >= dHolder) continue;
 
             Log($"Слот атаки {i}: {Name(holder)} → {Name(cand)} (ближе на {dHolder - dCand:0.0} м)");
@@ -829,7 +906,7 @@ public class WerewolfPackManager : MonoBehaviour
     private void AssignSectors()
     {
         _sectors.Clear();
-        if (player == null) return;
+        if (player == null && AkerTarget == null) return;
 
         // 1. Кто сейчас в окружении — только те, кто реально в контакте (локи и CombatRequested).
         // Остальные в Patrol/Idle. Иначе весь патруль считался кольцом и SwapGroups писал «обмен в окружении».
@@ -847,8 +924,25 @@ public class WerewolfPackManager : MonoBehaviour
         // 2. Состав сменился (кто-то умер, ушёл в атаку или вернулся) — раскладываем заново по углу.
         if (OrderChanged()) RebuildOrder();
 
-        // 3. Геометрия секторов от текущей оси. Ось едет за альфой и игроком — строй поворачивается.
-        Vector3 axis = alphaTransform != null ? alphaTransform.position - player.position : player.forward;
+        // 3. Секторы считаются отдельно вокруг каждой цели: Акер и Скамиус — у каждого своё кольцо.
+        AssignSectorsAround(AkerTarget != null ? AkerTarget : player);
+        if (SkamiusTarget != null) AssignSectorsAround(SkamiusTarget);
+    }
+
+    private readonly List<IPackAgent> _ringOfTarget = new List<IPackAgent>();
+
+    /// <summary>Кольцо вокруг одной цели: её окружающие в порядке _order, ось — от цели к альфе.</summary>
+    private void AssignSectorsAround(Transform target)
+    {
+        if (target == null) return;
+        _ringOfTarget.Clear();
+        for (int i = 0; i < _order.Count; i++)
+            if (_order[i] != null && TargetOf(_order[i]) == target) _ringOfTarget.Add(_order[i]);
+        int n = _ringOfTarget.Count;
+        if (n == 0) return;
+
+        // Геометрия секторов от текущей оси. Ось едет за альфой и целью — строй поворачивается.
+        Vector3 axis = alphaTransform != null ? alphaTransform.position - target.position : target.forward;
         axis.y = 0f;
         if (axis.sqrMagnitude < 1e-4f) axis = Vector3.forward;
         float zero = Mathf.Atan2(axis.z, axis.x) * Mathf.Rad2Deg - frontArcHalfAngle; // левый край передней дуги
@@ -862,13 +956,13 @@ public class WerewolfPackManager : MonoBehaviour
         {
             float w = frontSpan / frontCount;
             float lo = zero + w * i;
-            _sectors[_order[i].Transform] = new Vector2(lo, lo + w);
+            _sectors[_ringOfTarget[i].Transform] = new Vector2(lo, lo + w);
         }
         for (int i = 0; i < restCount; i++)
         {
             float w = restSpan / restCount;
             float lo = zero + frontSpan + w * i;
-            _sectors[_order[frontCount + i].Transform] = new Vector2(lo, lo + w);
+            _sectors[_ringOfTarget[frontCount + i].Transform] = new Vector2(lo, lo + w);
         }
     }
 
@@ -894,7 +988,8 @@ public class WerewolfPackManager : MonoBehaviour
         _order.Clear();
         for (int i = 0; i < _surrounders.Count; i++)
         {
-            Vector3 d = _surrounders[i].Transform.position - player.position; d.y = 0f;
+            var tgt = TargetOf(_surrounders[i]);
+            Vector3 d = _surrounders[i].Transform.position - (tgt != null ? tgt.position : _surrounders[i].Transform.position); d.y = 0f;
             float a = d.sqrMagnitude > 1e-4f ? Mathf.Atan2(d.z, d.x) * Mathf.Rad2Deg : 0f;
             _order.Add(_surrounders[i]);
             _sectorKeys.Add(Mathf.Repeat(a, 360f));
@@ -954,8 +1049,8 @@ public class WerewolfPackManager : MonoBehaviour
         return sum;
     }
 
-    /// <summary>Лучший свободный кандидат: проходит требования, не в слоте, ближайший к цели.</summary>
-    private IPackAgent PickBestFree()
+    /// <summary>Лучший свободный кандидат для цели: проходит требования, назначен на неё, не в слоте, ближайший к ней.</summary>
+    private IPackAgent PickBestFree(Transform target)
     {
         IPackAgent best = null;
         float bestDist = float.MaxValue;
@@ -963,8 +1058,8 @@ public class WerewolfPackManager : MonoBehaviour
         {
             var w = _wolves[i];
             if (_attackSlots.Contains(w)) continue;
-            if (!Qualifies(w, out _)) continue;
-            float d = DistToPlayerSqr(w);
+            if (!Qualifies(w, target, out _)) continue;
+            float d = DistToTargetSqr(w);
             if (d < bestDist) { bestDist = d; best = w; }
         }
         return best;
@@ -1318,6 +1413,163 @@ public class WerewolfPackManager : MonoBehaviour
         UpdateSlots();
     }
 
+    // ===================== Две цели + кружение =====================
+
+    /// <summary>Акер — первый игрок реестра без SkamiusBrain; Скамиус — первый живой активный SkamiusBrain.</summary>
+    private void ResolveTargets()
+    {
+        Transform aker = null;
+        var reg = PlayerRegistry.Instance;
+        if (reg != null)
+            for (int i = 0; i < reg.Count && aker == null; i++)
+            {
+                var t = reg.Players[i];
+                if (t != null && t.GetComponentInParent<SkamiusBrain>() == null) aker = t;
+            }
+        if (aker == null) aker = PlayerRegistry.ResolvePrimary();
+        if (aker != null && aker.GetComponentInParent<SkamiusBrain>() != null) aker = null;
+        if (aker == null)
+            for (int i = 0; i < SkamiusBrain.All.Count && aker == null; i++)
+                if (SkamiusBrain.All[i] != null) aker = SkamiusBrain.All[i].Aker;
+        AkerTarget = aker;
+
+        Transform skamius = null;
+        for (int i = 0; i < SkamiusBrain.All.Count && skamius == null; i++)
+        {
+            var s = SkamiusBrain.All[i];
+            if (s == null || !s.isActiveAndEnabled) continue;
+            var res = s.GetComponent<PlayerResources>();
+            if (res != null && !res.IsAlive) continue;
+            skamius = s.transform;
+        }
+        SkamiusTarget = skamius;
+    }
+
+    private static bool TargetVisibleTo(NpcPerception p, Transform t) =>
+        t != null && (p == null || p.player == t || p.CanSee(t));
+
+    /// <summary>Кого брать новому волку: видимую цель; обе видны — ту, на кого назначено меньше, при равенстве — ближнюю.</summary>
+    private Transform PickTargetFor(IPackAgent w, int onAker, int onSkamius)
+    {
+        if (SkamiusTarget == null) return AkerTarget;
+        if (AkerTarget == null) return SkamiusTarget;
+        var p = w.Transform.GetComponent<NpcPerception>();
+        bool seeA = TargetVisibleTo(p, AkerTarget), seeS = TargetVisibleTo(p, SkamiusTarget);
+        if (seeA != seeS) return seeA ? AkerTarget : SkamiusTarget;
+        if (onAker != onSkamius) return onAker < onSkamius ? AkerTarget : SkamiusTarget;
+        float dA = (w.Transform.position - AkerTarget.position).sqrMagnitude;
+        float dS = (w.Transform.position - SkamiusTarget.position).sqrMagnitude;
+        return dA <= dS ? AkerTarget : SkamiusTarget;
+    }
+
+    /// <summary>Раз в targetCheckInterval: цели, распределение волков, сбор кольца и таймер кружения.</summary>
+    private void TickTargets(float dt)
+    {
+        _targetTimer -= dt;
+        if (_targetTimer > 0f) return;
+        _targetTimer = Mathf.Max(0.1f, targetCheckInterval);
+
+        PruneDead();
+        ResolveTargets();
+        bool changed = false;
+
+        // 1. Забыть: мёртвых, с пропавшей целью, давно без контакта.
+        _targetDrop.Clear();
+        foreach (var kv in _targetOf)
+        {
+            var w = kv.Key;
+            bool gone = w == null || !_wolves.Contains(w) || !w.IsAlive;
+            bool badTarget = kv.Value == null || (kv.Value != AkerTarget && kv.Value != SkamiusTarget);
+            bool forgot = false;
+            if (!gone && !badTarget)
+            {
+                if (InContactFight(w)) _lastContactAt[w] = Time.time;
+                else forgot = !_lastContactAt.TryGetValue(w, out float lc) || Time.time - lc > targetForgetTime;
+            }
+            if (gone || badTarget || forgot) _targetDrop.Add(w);
+        }
+        for (int i = 0; i < _targetDrop.Count; i++)
+        {
+            var w = _targetDrop[i];
+            _targetOf.Remove(w);
+            _lastContactAt.Remove(w);
+            if (w != null && _wolves.Contains(w) && w.IsAlive)
+            {
+                var p = w.Transform.GetComponent<NpcPerception>();
+                if (p != null) p.ClearForcedTarget();
+            }
+            changed = true;
+        }
+
+        // 2. Новые в контакте — на цель с меньшим числом волков (или ближнюю).
+        int onAker = 0, onSkamius = 0;
+        foreach (var kv in _targetOf)
+        {
+            if (kv.Value == AkerTarget) onAker++;
+            else if (kv.Value == SkamiusTarget) onSkamius++;
+        }
+        int contact = 0, ringed = 0;
+        for (int i = 0; i < _wolves.Count; i++)
+        {
+            var w = _wolves[i];
+            if (!InContactFight(w)) continue;
+            contact++;
+            if (!_targetOf.TryGetValue(w, out var tgt) || tgt == null)
+            {
+                tgt = PickTargetFor(w, onAker, onSkamius);
+                if (tgt == null) continue;
+                _targetOf[w] = tgt;
+                _lastContactAt[w] = Time.time;
+                if (tgt == AkerTarget) onAker++; else onSkamius++;
+                changed = true;
+                Log($"Цель: {Name(w)} → {tgt.name} (Акер {onAker}, Скамиус {onSkamius})");
+            }
+            var perc = w.Transform.GetComponent<NpcPerception>();
+            if (perc != null && perc.ForcedTarget != tgt) perc.SetForcedTarget(tgt);
+
+            var sb = w.Transform.GetComponent<WerewolfSurroundBrain>();
+            float ringR = (sb != null ? sb.preferredDistance : 32f) + ringFormedSlack;
+            Vector3 d = w.Transform.position - tgt.position; d.y = 0f;
+            if (d.sqrMagnitude <= ringR * ringR) ringed++;
+        }
+
+        // 3. Кружение: отсчёт с момента, как кольцо собралось; без контакта contactResetTime — сброс.
+        if (contact > 0)
+        {
+            _noContactSince = -1f;
+            int need = Mathf.Max(1, Mathf.Min(ringFormedMinWolves, contact));
+            if (_circleSince <= 0f && ringed >= need)
+            {
+                _circleSince = Time.time;
+                Log($"Кольцо собралось: {ringed} в кольце из {contact}. Кружение {circleBeforeAttack:0} с.");
+            }
+        }
+        else
+        {
+            if (_noContactSince < 0f) _noContactSince = Time.time;
+            else if (Time.time - _noContactSince >= contactResetTime) ResetCircle("контакт потерян");
+        }
+
+        bool open = MayStartAttacks;
+        if (open && !_attacksWereOpen)
+        {
+            Log(_preyProvoked ? "Атака: жертва напала первой." : "Атака: кружение окончено.");
+            // Отгон (Drive) после кружения переходит в бой, иначе атакующие только теснили бы.
+            if (IsDriving) SetVerdict(TerritoryVerdict.Fight, "кружение окончено");
+            changed = true;
+        }
+        _attacksWereOpen = open;
+        if (changed) _slotTimer = 0f;
+    }
+
+    private void ResetCircle(string why)
+    {
+        if (_circleSince > 0f || _preyProvoked) Log($"Кружение сброшено ({why}).");
+        _circleSince = 0f;
+        _preyProvoked = false;
+        _noContactSince = -1f;
+    }
+
     public void BeginHunt()
     {
         if (_phase == PackPhase.Hunt) return;
@@ -1398,9 +1650,16 @@ public class WerewolfPackManager : MonoBehaviour
         Log($"Территория: сигнал у {at}, альфа решает через {alphaDecideDelay:0.#}с.");
     }
 
-    /// <summary>Игрок напал на волка на территории → полноценный бой.</summary>
-    public void ReportProvoked(Vector3 at)
+    /// <summary>Акер/Скамиус напали на волка: стая атакует сразу, без кружения (где бы ни было).
+    /// На территории — ещё и вердикт Fight.</summary>
+    public void ReportProvoked(Vector3 at, Transform by = null)
     {
+        if (!_preyProvoked)
+        {
+            _preyProvoked = true;
+            _slotTimer = 0f;   // слоты — на следующем кадре, не ждать slotCheckInterval
+            Log($"Жертва напала первой ({(by != null ? by.name : "?")}) — атака без кружения.");
+        }
         if (!territoryRules || !IsInTerritory(at)) return;
         SetVerdict(TerritoryVerdict.Fight, "игрок напал");
     }
@@ -1432,10 +1691,12 @@ public class WerewolfPackManager : MonoBehaviour
             case TerritoryVerdict.LetGo:
                 _verdictUntil = Time.time + Mathf.Max(0f, letGoSeconds);
                 _phase = PackPhase.Patrol;
+                ResetCircle("стая отпустила");
                 AlphaHowl(WerewolfHowl.Type.OrderRetreat);
                 break;
             case TerritoryVerdict.None:
                 _phase = PackPhase.Patrol;
+                ResetCircle("патруль");
                 break;
         }
         if (v == TerritoryVerdict.LetGo)
@@ -2096,6 +2357,7 @@ public class WerewolfPackManager : MonoBehaviour
 
         if (chunkReady)
         {
+            p = TreeSafe(t.gameObject, p, t);
             var cc = t.GetComponent<CharacterController>();
             if (cc != null) cc.enabled = false;
             if (t.gameObject.activeInHierarchy)
@@ -2246,6 +2508,7 @@ public class WerewolfPackManager : MonoBehaviour
         Vector3 p = record.virtualPosition;
         if (stream != null && stream.HasBuiltChunk(p))
             p.y = stream.HeightAtWorld(p.x, p.z) + 1.2f;
+        p = TreeSafe(record.transform != null ? record.transform.gameObject : wolfPrefab, p, record.transform);
 
         if (record.transform == null)
         {
@@ -2376,6 +2639,7 @@ public class WerewolfPackManager : MonoBehaviour
         p.y = denPos.y;
         if (stream != null && stream.HasBuiltChunk(p))
             p.y = stream.HeightAtWorld(p.x, p.z) + 1.2f;
+        p = TreeSafe(wolfPrefab, p);
 
         Transform t = null;
         if (_restingPool.Count > 0)
@@ -2476,6 +2740,13 @@ public class WerewolfPackManager : MonoBehaviour
         var o = Random.insideUnitSphere * 70f;
         o.y = 0f;
         return c + o;
+    }
+
+    /// <summary>Не в стволе/коллайдере дерева: ближайшее свободное место (SpawnSafety). Выкл. — точка как есть.</summary>
+    Vector3 TreeSafe(GameObject body, Vector3 p, Transform ignore = null)
+    {
+        if (!avoidTreesOnSpawn) return p;
+        return SpawnSafety.ClearPosFor(body, p, treeSearchRadius, ignore);
     }
 
     /// <summary>Точка спавна в одном из семи гексов пущи (центр + шесть соседей).</summary>

@@ -21,10 +21,34 @@ public class WeaponHitbox : MonoBehaviour
     public bool showStrikeMesh = true;
     [Tooltip("Высота меша над origin (м).")]
     public float debugZoneY = 0.05f;
-    [Tooltip("Толщина кромки прохода (градусы для сектора / метры для укола).")]
+    [Tooltip("Допуск прохода (градусы). ВАЖНО: участвует в попаданиях (AngleInSweep). На вид клинка не влияет — форма меча настраивается полями swordXxx ниже.")]
     public float sweepBladePad = 8f;
     [Tooltip("Длина видимого клинка укола (м).")]
     public float strikeBladeLength = 0.45f;
+
+    [Header("Силуэт меча (только визуал, на попадания не влияет)")]
+    [Tooltip("Полуширина клинка у гарды (м). Полная ширина = ×2.")]
+    public float swordBladeHalfWidth = 0.04f;
+    [Tooltip("Полуширина клинка перед остриём (м).")]
+    public float swordTipHalfWidth = 0.024f;
+    [Tooltip("Длина острия — треугольный кончик (м).")]
+    public float swordTipLength = 0.14f;
+    [Tooltip("Полуширина гарды (м).")]
+    public float swordGuardHalfWidth = 0.085f;
+    [Tooltip("Толщина гарды вдоль клинка (м).")]
+    public float swordGuardThickness = 0.03f;
+    [Tooltip("Длина рукояти до гарды (м).")]
+    public float swordGripLength = 0.12f;
+    [Tooltip("Полуширина рукояти (м).")]
+    public float swordGripHalfWidth = 0.014f;
+
+    [Header("Оранжевая горячая зона (только визуал, на попадания не влияет)")]
+    [Tooltip("Узкая оранжевая полоса вдоль клинка: видна всегда, пока показан клинок (оружие в руке), и едет вместе с ним.")]
+    public bool showHotZoneBlade = true;
+    [Tooltip("Полуширина оранжевой полосы (м). Раньше оранжевая часть была веером прохода.")]
+    public float hotZoneHalfWidth = 0.07f;
+    [Tooltip("Насколько полоса длиннее клинка с каждого конца (м).")]
+    public float hotZoneLengthPad = 0.06f;
 
     public Color telegraphColor = new Color(1f, 0.85f, 0.15f, 0.22f);
     public Color sweepColor = new Color(1f, 0.12f, 0.08f, 0.42f);
@@ -45,6 +69,12 @@ public class WeaponHitbox : MonoBehaviour
     private Material _matFull;
     private Material _matSweep;
     private Material _matStrike;
+    private Transform _zoneHot;
+    private Mesh _meshHot;
+    private Material _matHot;
+    private bool _swordPoseValid;
+    private Vector3 _spOrigin, _spDir, _spRight;
+    private float _spZ0, _spLen;
 
     private float _activeCone;
     private HitZoneShape _shape;
@@ -75,6 +105,7 @@ public class WeaponHitbox : MonoBehaviour
     Vector3 _readyTipDir = Vector3.forward;
     float _readyLength = 1.15f;
     bool _blendFromReady;
+    float _readyBuiltLen = -1f;
     Vector3 _blendFromDir = Vector3.forward;
     float _blendStart;
     const float ReadyBlendTime = 0.24f;
@@ -129,8 +160,9 @@ public class WeaponHitbox : MonoBehaviour
         tip = origin + tip;
     }
 
-    /// <summary>Боевая поза вне удара. tipDir — куда смотрит клинок (Mid вперёд, High/Low назад).</summary>
-    public void ShowReady(Vector3 tipDir, float length)
+    /// <summary>Боевая поза вне удара. tipDir — куда смотрит клинок (Mid вперёд, High/Low назад).
+    /// snap = true: хозяин сам сглаживает линию (HumanoidCombat.BladeLineDir) — ставить как есть.</summary>
+    public void ShowReady(Vector3 tipDir, float length, bool snap = false)
     {
         tipDir.y = 0f;
         if (tipDir.sqrMagnitude < 0.0001f) tipDir = PlanarForward();
@@ -140,12 +172,13 @@ public class WeaponHitbox : MonoBehaviour
         bool was = _readyHeld;
         _readyHeld = true;
 
-        if (!was || _readyTipDir.sqrMagnitude < 0.0001f)
+        if (snap || !was || _readyTipDir.sqrMagnitude < 0.0001f)
             _readyTipDir = tipDir;
         else
             _readyTipDir = Vector3.Slerp(_readyTipDir, tipDir, 1f - Mathf.Exp(-10f * Time.deltaTime));
 
-        if (!IsLive)
+        // При snap каждый кадр меш и так обновит Update (_readyHeld) — не строить дважды.
+        if (!IsLive && (!snap || !was))
             RefreshReadyMesh();
     }
 
@@ -195,9 +228,11 @@ public class WeaponHitbox : MonoBehaviour
         if (_zoneFull != null) Destroy(_zoneFull.gameObject);
         if (_zoneSweep != null) Destroy(_zoneSweep.gameObject);
         if (_zoneStrike != null) Destroy(_zoneStrike.gameObject);
+        if (_zoneHot != null) Destroy(_zoneHot.gameObject);
         if (_matFull != null) Destroy(_matFull);
         if (_matSweep != null) Destroy(_matSweep);
         if (_matStrike != null) Destroy(_matStrike);
+        if (_matHot != null) Destroy(_matHot);
     }
 
     public void SetHitInfo(HitInfo info)
@@ -730,13 +765,9 @@ public class WeaponHitbox : MonoBehaviour
             return;
         }
 
-        BuildZoneMesh(_meshSweep, Mathf.Clamp01(sweep));
-        _zoneSweep.SetPositionAndRotation(origin, rot);
-        _zoneSweep.localScale = Vector3.one;
-        if (_matSweep != null) _matSweep.color = sweepColor;
-        bool showSweep = sweep > 0.001f;
-        if (_zoneSweep.gameObject.activeSelf != showSweep)
-            _zoneSweep.gameObject.SetActive(showSweep);
+        // Оранжевая (горячая) часть больше не широкий веер прохода: её рисует узкая полоса
+        // вдоль клинка (RefreshHotZoneBlade), которая едет вместе с мечом.
+        if (_zoneSweep.gameObject.activeSelf) _zoneSweep.gameObject.SetActive(false);
     }
 
     void HideZoneMeshes()
@@ -748,6 +779,47 @@ public class WeaponHitbox : MonoBehaviour
     void HideStrikeMesh()
     {
         if (_zoneStrike != null) _zoneStrike.gameObject.SetActive(false);
+        HideHotZoneBlade();
+    }
+
+    void HideHotZoneBlade()
+    {
+        if (_zoneHot != null && _zoneHot.gameObject.activeSelf) _zoneHot.gameObject.SetActive(false);
+    }
+
+    /// <summary>Оранжевая горячая зона — узкая полоса ровно вдоль текущего силуэта меча (та же позиция и поворот, что у HitStrike).</summary>
+    void RefreshHotZoneBlade()
+    {
+        bool ownerAllows = _readyHeld || showZoneMesh || debugShowZone;
+        bool strikeOn = _zoneStrike != null && _zoneStrike.gameObject.activeSelf;
+        if (!showHotZoneBlade || !ownerAllows || !strikeOn || !_swordPoseValid)
+        {
+            HideHotZoneBlade();
+            return;
+        }
+
+        if (_zoneHot == null)
+            CreateZone("HitHotBlade", sweepColor, out _zoneHot, out _meshHot, out _matHot);
+
+        // Чуть ниже клинка, чтобы полоса читалась вокруг него.
+        _zoneHot.SetPositionAndRotation(_zoneStrike.position + Vector3.down * 0.012f, _zoneStrike.rotation);
+        _zoneHot.localScale = Vector3.one;
+
+        float pad = Mathf.Max(0f, hotZoneLengthPad);
+        float hw = Mathf.Max(0.01f, hotZoneHalfWidth);
+        Vector3 a = _spOrigin + _spDir * (_spZ0 - pad);
+        Vector3 b = _spOrigin + _spDir * (_spZ0 + _spLen + pad);
+        _meshHot.Clear();
+        _meshHot.vertices = new Vector3[]
+        {
+            a - _spRight * hw, a + _spRight * hw,
+            b - _spRight * hw, b + _spRight * hw
+        };
+        _meshHot.triangles = new int[] { 0, 2, 3, 0, 3, 1 };
+        _meshHot.RecalculateNormals();
+
+        if (_matHot != null) _matHot.color = sweepColor;
+        if (!_zoneHot.gameObject.activeSelf) _zoneHot.gameObject.SetActive(true);
     }
 
     void SettleAfterStrike()
@@ -780,7 +852,10 @@ public class WeaponHitbox : MonoBehaviour
     void ShowBladeAlong(Vector3 worldDir, float length, Color color)
     {
         if (_zoneStrike == null)
+        {
             CreateZone("HitStrike", color, out _zoneStrike, out _meshStrike, out _matStrike);
+            _readyBuiltLen = -1f;
+        }
 
         worldDir.y = 0f;
         if (worldDir.sqrMagnitude < 0.0001f) worldDir = PlanarForward();
@@ -789,28 +864,83 @@ public class WeaponHitbox : MonoBehaviour
         Vector3 origin = transform.position + Vector3.up * debugZoneY + worldDir * 0.32f;
         _zoneStrike.SetPositionAndRotation(origin, Quaternion.LookRotation(worldDir));
         _zoneStrike.localScale = Vector3.one;
-        BuildReadyBlade(_meshStrike, length);
+        if (!Mathf.Approximately(_readyBuiltLen, length))
+        {
+            BuildReadyBlade(_meshStrike, length);
+            _readyBuiltLen = length;
+        }
         if (_matStrike != null) _matStrike.color = color;
         if (!_zoneStrike.gameObject.activeSelf)
             _zoneStrike.gameObject.SetActive(true);
+        RefreshHotZoneBlade();
     }
 
     void BuildReadyBlade(Mesh mesh, float length)
     {
         float len = Mathf.Max(0.4f, length);
-        float r = 0.055f;
-        var verts = new Vector3[]
+        BuildSwordMesh(mesh, Vector3.zero, Vector3.forward, Vector3.right, 0f, len);
+    }
+
+    static readonly Vector3[] _swordVerts = new Vector3[14];
+    static readonly int[] _swordTris = BuildSwordTris();
+
+    static int[] BuildSwordTris()
+    {
+        // 6 полос между 7 сечениями; вершины: i*2 = левая, i*2+1 = правая.
+        var t = new int[6 * 6];
+        for (int i = 0; i < 6; i++)
         {
-            new Vector3(-r, 0f, 0f),
-            new Vector3(-r, 0f, len),
-            new Vector3( r, 0f, len),
-            new Vector3( r, 0f, 0f),
-        };
-        var tris = new int[] { 0, 1, 2, 0, 2, 3 };
+            int l0 = i * 2, r0 = i * 2 + 1, l1 = i * 2 + 2, r1 = i * 2 + 3;
+            int k = i * 6;
+            t[k] = l0; t[k + 1] = l1; t[k + 2] = r1;
+            t[k + 3] = l0; t[k + 4] = r1; t[k + 5] = r0;
+        }
+        return t;
+    }
+
+    /// <summary>Плоский силуэт меча: рукоять, гарда, ровный клинок с лёгким сужением и острие.
+    /// Ось клинка — dir, ширина — вдоль right, старт рукояти — origin + dir*z0, всего length метров.
+    /// Только визуал: на зону попаданий не влияет.</summary>
+    void BuildSwordMesh(Mesh mesh, Vector3 origin, Vector3 dir, Vector3 right, float z0, float length)
+    {
+        float L = Mathf.Max(0.2f, length);
+        float grip = Mathf.Min(swordGripLength, L * 0.2f);
+        float guardT = Mathf.Min(swordGuardThickness, L * 0.06f);
+        float tipLen = Mathf.Min(swordTipLength, L * 0.25f);
+        float zg = grip;
+        float zb = zg + guardT;
+        float zt = Mathf.Max(zb, L - tipLen);
+        float gw = Mathf.Max(0.004f, swordGripHalfWidth);
+        float G = Mathf.Max(gw, swordGuardHalfWidth);
+        float bw = Mathf.Max(0.004f, swordBladeHalfWidth);
+        float tw = Mathf.Clamp(swordTipHalfWidth, 0.002f, bw);
+
+        SwordSection(0, 0f, gw, origin, dir, right, z0);
+        SwordSection(1, zg, gw, origin, dir, right, z0);
+        SwordSection(2, zg, G, origin, dir, right, z0);
+        SwordSection(3, zb, G, origin, dir, right, z0);
+        SwordSection(4, zb, bw, origin, dir, right, z0);
+        SwordSection(5, zt, tw, origin, dir, right, z0);
+        SwordSection(6, L, 0f, origin, dir, right, z0);
+
         mesh.Clear();
-        mesh.vertices = verts;
-        mesh.triangles = tris;
+        mesh.vertices = _swordVerts;
+        mesh.triangles = _swordTris;
         mesh.RecalculateNormals();
+
+        _spOrigin = origin;
+        _spDir = dir;
+        _spRight = right;
+        _spZ0 = z0;
+        _spLen = L;
+        _swordPoseValid = true;
+    }
+
+    static void SwordSection(int i, float z, float halfWidth, Vector3 origin, Vector3 dir, Vector3 right, float z0)
+    {
+        Vector3 c = origin + dir * (z0 + z);
+        _swordVerts[i * 2] = c - right * halfWidth;
+        _swordVerts[i * 2 + 1] = c + right * halfWidth;
     }
 
     void StrikeAxes(float sweep, out Vector3 cutDir, out Vector3 tipLocal)
@@ -869,10 +999,12 @@ public class WeaponHitbox : MonoBehaviour
         _zoneStrike.SetPositionAndRotation(origin, Quaternion.LookRotation(dir));
         _zoneStrike.localScale = Vector3.one;
         BuildStrikeMesh(_meshStrike, Mathf.Clamp01(sweep));
+        _readyBuiltLen = -1f;
         if (_matStrike != null)
             _matStrike.color = windup ? strikeWindupColor : strikeColor;
         if (!_zoneStrike.gameObject.activeSelf)
             _zoneStrike.gameObject.SetActive(true);
+        RefreshHotZoneBlade();
     }
 
     void BuildStrikeMesh(Mesh mesh, float sweep)
@@ -892,57 +1024,28 @@ public class WeaponHitbox : MonoBehaviour
 
     void BuildStrikeSector(Mesh mesh, float sweep)
     {
+        // Визуал удара — меч, повёрнутый по текущему углу прохода (от inner до range).
+        // Ширина зоны (sweepBladePad) здесь больше не используется — она только для попаданий.
         float inner = Mathf.Min(_innerRadius, range * 0.95f);
         float a0 = (_yawOffset - _activeCone) * Mathf.Deg2Rad;
         float a1 = (_yawOffset + _activeCone) * Mathf.Deg2Rad;
         float from = _sweepSign >= 0f ? a0 : a1;
         float to = _sweepSign >= 0f ? a1 : a0;
         float front = Mathf.Lerp(from, to, Mathf.Clamp01(sweep));
-        float pad = Mathf.Max(2f, sweepBladePad) * Mathf.Deg2Rad;
-        float lo = front - pad;
-        float hi = front + pad;
-
-        const int seg = 4;
-        var verts = new Vector3[(seg + 1) * 2];
-        var tris = new int[seg * 6];
-        for (int i = 0; i <= seg; i++)
-        {
-            float a = Mathf.Lerp(lo, hi, i / (float)seg);
-            float s = Mathf.Sin(a);
-            float c = Mathf.Cos(a);
-            verts[i * 2] = new Vector3(s * inner, 0f, c * inner);
-            verts[i * 2 + 1] = new Vector3(s * range, 0f, c * range);
-        }
-        for (int i = 0; i < seg; i++)
-        {
-            int v = i * 2, t = i * 6;
-            tris[t] = v; tris[t + 1] = v + 1; tris[t + 2] = v + 2;
-            tris[t + 3] = v + 2; tris[t + 4] = v + 1; tris[t + 5] = v + 3;
-        }
-        mesh.Clear();
-        mesh.vertices = verts;
-        mesh.triangles = tris;
-        mesh.RecalculateNormals();
+        float s = Mathf.Sin(front);
+        float c = Mathf.Cos(front);
+        Vector3 dir = new Vector3(s, 0f, c);
+        Vector3 right = new Vector3(c, 0f, -s);
+        BuildSwordMesh(mesh, Vector3.zero, dir, right, inner, Mathf.Max(0.2f, range - inner));
     }
 
     void BuildStrikeCapsule(Mesh mesh, float sweep)
     {
+        // Укол: меч едет вперёд, остриё на текущей дальности укола.
         float len = range * Mathf.Max(0.04f, Mathf.Clamp01(sweep));
-        float blade = Mathf.Max(0.12f, strikeBladeLength);
-        float z0 = Mathf.Max(0f, len - blade);
-        float r = Mathf.Max(0.05f, radius);
-        var verts = new Vector3[]
-        {
-            new Vector3(-r, 0f, z0),
-            new Vector3(-r, 0f, len),
-            new Vector3( r, 0f, len),
-            new Vector3( r, 0f, z0),
-        };
-        var tris = new int[] { 0, 1, 2, 0, 2, 3 };
-        mesh.Clear();
-        mesh.vertices = verts;
-        mesh.triangles = tris;
-        mesh.RecalculateNormals();
+        float swordLen = Mathf.Max(0.12f, strikeBladeLength, Mathf.Min(_readyLength, len));
+        float z0 = Mathf.Max(0f, len - swordLen);
+        BuildSwordMesh(mesh, Vector3.zero, Vector3.forward, Vector3.right, z0, Mathf.Max(0.2f, len - z0));
     }
 
     void BuildStrikeEllipse(Mesh mesh, float sweep)
@@ -970,6 +1073,7 @@ public class WeaponHitbox : MonoBehaviour
         mesh.vertices = verts;
         mesh.triangles = tris;
         mesh.RecalculateNormals();
+        _swordPoseValid = false;
     }
 
     void BuildZoneMesh(Mesh mesh, float sweep)

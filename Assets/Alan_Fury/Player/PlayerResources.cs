@@ -369,12 +369,23 @@ public class PlayerResources : MonoBehaviour, IDamageable
     {
         DamagePopup.Spawn(transform.position + Vector3.up * 2f, incoming,
                           new Color(0.55f, 0.8f, 1f), " заблокировано");
-        GameMessages.PlayerHurt(incoming * blockDamageMultiplier, "щит");
+        // Блок оружием без щита (алебарда): проходит больше урона, пул обороны тает быстрее.
+        float pass = blockDamageMultiplier;
+        float guardCost = 1f;
+        WeaponData blockWeapon = _combat != null && _combat.IsWeaponBlocking && _combat.loadout != null
+            ? _combat.loadout.GetMainWeapon() : null;
+        if (blockWeapon != null)
+        {
+            pass = blockWeapon.weaponBlockDamageMult;
+            guardCost = 1f / Mathf.Max(0.1f, blockWeapon.weaponBlockGuardMult);
+        }
 
-        float remaining = incoming * blockDamageMultiplier;
+        GameMessages.PlayerHurt(incoming * pass, blockWeapon != null ? "древко" : "щит");
 
-        float fromGuard = Mathf.Min(CurrentGuard, remaining);
-        CurrentGuard -= fromGuard;
+        float remaining = incoming * pass;
+
+        float fromGuard = Mathf.Min(CurrentGuard / guardCost, remaining);
+        CurrentGuard = Mathf.Max(0f, CurrentGuard - fromGuard * guardCost);
         remaining -= fromGuard;
         guardRegenTimer = guardRegenDelay;
         onGuardChanged?.Invoke(CurrentGuard);

@@ -93,6 +93,26 @@ public class HumanoidCombat : MonoBehaviour
     [Range(0.35f, 1f)] public float chainWindupMult = 0.62f;
     [Tooltip("Старт слэша: корпус чуть наружу от линии на врага.")]
     public float slashFaceOutward = 25f;
+
+    [Header("Линия клинка (всегда)")]
+    [Tooltip("Вести линию клинка (корень → кончик в плоскости XZ) всё время, не только в ударе. Старт дуги берётся от неё.")]
+    public bool trackBladeLine = true;
+    [Tooltip("Показывать линию клинка вне удара (WeaponHitbox.ShowReady). Только у игрока (CombatController3D).")]
+    public bool showBladeLine = true;
+    [Tooltip("Угол линии в стойке Mid / Neutral (градусы от корпуса, + вправо).")]
+    public float bladeLineMidYaw = 0f;
+    [Tooltip("Угол линии в стойке High: клинок поднят назад справа — оттуда идёт удар влево (SlashLeft).")]
+    public float bladeLineHighYaw = 110f;
+    [Tooltip("Угол линии в стойке Low: клинок отведён назад слева — оттуда идёт удар вправо (SlashRight).")]
+    public float bladeLineLowYaw = -120f;
+    [Tooltip("Как быстро стойка тянет линию к своей позе (1/с, экспонента).")]
+    public float bladeLineFollowSpeed = 6f;
+    [Tooltip("Как быстро линия доходит до начала дуги во время замаха (1/с).")]
+    public float bladeLineWindupSpeed = 14f;
+    [Tooltip("Дуга стартует от живой линии, если клинок пройдёт цель не раньше этой доли прохода. Иначе — обычный старт по sweepHitAt.")]
+    [Range(0f, 0.6f)] public float bladeLineMinHitAt = 0.15f;
+    [Tooltip("Если линия отведена дальше, старт дуги прижимается так, чтобы цель была на этой доле прохода.")]
+    [Range(0.5f, 0.95f)] public float bladeLineMaxHitAt = 0.85f;
     public bool IsWindingUp { get; protected set; }
     public bool IsAttacking { get; protected set; }
     public bool IsBlocking { get; protected set; }
@@ -183,6 +203,21 @@ public class HumanoidCombat : MonoBehaviour
     protected float _bladeYaw;
     protected bool _bladeYawValid;
     protected Vector3 _bladeEndWorld;
+
+    // Живая линия клинка: угол относительно корпуса (градусы, + вправо).
+    protected float _bladeLineYaw;
+    protected bool _bladeLineInit;
+    protected bool _bladeLineShown;
+
+    /// <summary>Живая линия клинка: угол от корпуса (градусы, + вправо).</summary>
+    public float BladeLineYaw => _bladeLineYaw;
+    public bool HasBladeLine => _bladeLineInit;
+    /// <summary>Живая линия клинка в мире (плоскость XZ, нормализована).</summary>
+    public Vector3 BladeLineDir => Quaternion.Euler(0f, _bladeLineYaw, 0f) * PlanarBodyForward();
+    /// <summary>Поза линии, к которой тянет текущая стойка.</summary>
+    public float BladeLineTargetYaw => StanceBladeYaw(CurrentStance);
+    /// <summary>Показывать ли линию вне удара. Игрок — да, NPC — нет.</summary>
+    protected virtual bool BladeLineVisualAllowed => false;
 
     protected float _parryEndTime;
     protected float _parryReadyTime;
@@ -358,6 +393,7 @@ public class HumanoidCombat : MonoBehaviour
             IsInfighting = false;
             if (melee != null) melee.Stop();
             else if (hitbox != null) hitbox.Deactivate();
+            HideBladeLine();
             return;
         }
 
@@ -365,6 +401,8 @@ public class HumanoidCombat : MonoBehaviour
 
         if (stance != null)
             stance.Tick(IsInCombat, IsArmed, IsInAttackPipeline);
+
+        TickBladeLine();
 
         if (IsParrying && Time.time >= _parryEndTime) IsParrying = false;
 
@@ -1657,12 +1695,29 @@ public class HumanoidCombat : MonoBehaviour
         if (attackDir.sqrMagnitude < 0.01f) attackDir = transform.forward;
         attackDir.Normalize();
 
-        bool chain = (CurrentStance == CombatStance.High || CurrentStance == CombatStance.Low)
+        float yaw = fallback;
+        bool live = false;
+        if (trackBladeLine && _bladeLineInit && IsArmed && !IsInfightForm(form))
+        {
+            // Старт дуги = живая линия клинка. hitAt — доля прохода, на которой клинок пройдёт цель.
+            float startRel = Vector3.SignedAngle(attackDir, BladeLineDir, Vector3.up);
+            float span = Mathf.Max(1f, 2f * cone);
+            float hitAt = -sign * startRel / span;
+            float maxAt = Mathf.Clamp(bladeLineMaxHitAt, 0.5f, 0.95f);
+            if (hitAt >= Mathf.Clamp(bladeLineMinHitAt, 0f, maxAt))
+            {
+                hitAt = Mathf.Min(hitAt, maxAt);
+                yaw = -sign * cone * (2f * hitAt - 1f);
+                live = true;
+            }
+        }
+
+        bool chain = !live && !trackBladeLine
+                     && (CurrentStance == CombatStance.High || CurrentStance == CombatStance.Low)
                      && _bladeYawValid
                      && _bladeEndWorld.sqrMagnitude > 0.01f
                      && !IsInfightForm(form);
 
-        float yaw = fallback;
         if (chain)
         {
             float startRel = Vector3.SignedAngle(attackDir, _bladeEndWorld, Vector3.up);
@@ -1673,7 +1728,7 @@ public class HumanoidCombat : MonoBehaviour
                 chain = false;
         }
 
-        if (!chain)
+        if (!chain && !live)
         {
             float hitAt = Mathf.Clamp(sweepHitAt, 0.35f, 0.85f);
             yaw = -sign * cone * (2f * hitAt - 1f);
@@ -1683,6 +1738,87 @@ public class HumanoidCombat : MonoBehaviour
         _bladeEndWorld = Quaternion.Euler(0f, _bladeYaw, 0f) * attackDir;
         _bladeYawValid = true;
         return yaw;
+    }
+
+    float StanceBladeYaw(CombatStance s)
+    {
+        switch (s)
+        {
+            case CombatStance.High: return bladeLineHighYaw;
+            case CombatStance.Low: return bladeLineLowYaw;
+            default: return bladeLineMidYaw;
+        }
+    }
+
+    Vector3 PlanarBodyForward()
+    {
+        Vector3 f = transform.forward;
+        f.y = 0f;
+        return f.sqrMagnitude > 0.0001f ? f.normalized : Vector3.forward;
+    }
+
+    float BodyYawOf(Vector3 worldDir, float fallbackYaw)
+    {
+        worldDir.y = 0f;
+        if (worldDir.sqrMagnitude < 0.0001f) return fallbackYaw;
+        return Vector3.SignedAngle(PlanarBodyForward(), worldDir, Vector3.up);
+    }
+
+    /// <summary>
+    /// Линия клинка живёт всегда: в проходе — едет с зоной (BladeTipDir), в замахе — доходит до начала дуги,
+    /// вне удара — остаётся где кончился удар и плавно тянется к позе стойки (Mid вперёд, High/Low назад).
+    /// </summary>
+    void TickBladeLine()
+    {
+        if (!trackBladeLine || !IsArmed)
+        {
+            _bladeLineInit = false;
+            HideBladeLine();
+            return;
+        }
+
+        float target = StanceBladeYaw(CurrentStance);
+        if (!_bladeLineInit)
+        {
+            _bladeLineYaw = target;
+            _bladeLineInit = true;
+        }
+
+        float dt = Time.deltaTime;
+        if (hitbox != null && hitbox.IsSweeping)
+        {
+            _bladeLineYaw = BodyYawOf(hitbox.BladeTipDir, _bladeLineYaw);
+        }
+        else if (hitbox != null && hitbox.IsTelegraphing)
+        {
+            float start = BodyYawOf(hitbox.BladeTipDir, _bladeLineYaw);
+            float k = 1f - Mathf.Exp(-Mathf.Max(0f, bladeLineWindupSpeed) * dt);
+            _bladeLineYaw = Mathf.LerpAngle(_bladeLineYaw, start, k);
+        }
+        else if (!IsAttacking)
+        {
+            float k = 1f - Mathf.Exp(-Mathf.Max(0f, bladeLineFollowSpeed) * dt);
+            _bladeLineYaw = Mathf.LerpAngle(_bladeLineYaw, target, k);
+        }
+        _bladeLineYaw = Mathf.DeltaAngle(0f, _bladeLineYaw);
+
+        bool show = showBladeLine && BladeLineVisualAllowed && hitbox != null && !ForcePeace && IsArmed;
+        if (!show)
+        {
+            HideBladeLine();
+            return;
+        }
+
+        if (!hitbox.IsLive)
+            hitbox.ShowReady(BladeLineDir, 0f, snap: true);
+        _bladeLineShown = true;
+    }
+
+    void HideBladeLine()
+    {
+        if (!_bladeLineShown) return;
+        _bladeLineShown = false;
+        if (hitbox != null) hitbox.ClearReady();
     }
 
     protected virtual bool ChaseStillOn => false;
@@ -1770,6 +1906,7 @@ public class HumanoidCombat : MonoBehaviour
         if (stance != null) stance.ResetToNeutral();
         _bladeYawValid = false;
         _bladeEndWorld = Vector3.zero;
+        _bladeLineInit = false;
         ClearTarget();
         SetB("Armed", false);
         SetTrig("Sheath");
