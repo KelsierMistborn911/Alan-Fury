@@ -343,7 +343,7 @@ PrefabInstance:
     - target: {fileID: 1615979026666793579, guid: 6570072782a140b43969d0116c493031,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: -339.36
+      value: -1093.9
       objectReference: {fileID: 0}
     - target: {fileID: 1615979026666793579, guid: 6570072782a140b43969d0116c493031,
         type: 3}
@@ -353,7 +353,7 @@ PrefabInstance:
     - target: {fileID: 1615979026666793579, guid: 6570072782a140b43969d0116c493031,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 312.8
+      value: 428.7
       objectReference: {fileID: 0}
     - target: {fileID: 1615979026666793579, guid: 6570072782a140b43969d0116c493031,
         type: 3}
@@ -753,6 +753,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   player: {fileID: 3200823202175224380, guid: 4f15a7177df3aeb47968e1a129db1000, type: 3}
+  snapPlayerToHexOnAcquire: 1
   seed: 42
   tileSize: 4
   hexSize: 100
@@ -760,6 +761,8 @@ MonoBehaviour:
   loadRadiusChunks: 3
   unloadRadiusChunks: 5
   chunksPerFrame: 2
+  treeRadiusChunks: 1
+  roadVerge: 12
   heightStep: 0.5
   forestBase: 2.5
   forestVariation: 1.5
@@ -811,6 +814,7 @@ MonoBehaviour:
   sectorSize: 10
   regionSize: 100
   blockMask: 1
+  difficultSpeedMult: 0.55
   drawGizmos: 1
   drawRoads: 1
   drawSectors: 0
@@ -821,6 +825,7 @@ MonoBehaviour:
   sectorColor: {r: 0.3, g: 0.6, b: 1, a: 0.15}
   regionColor: {r: 1, g: 0.5, b: 0.1, a: 0.1}
   gizmoYOffset: 0.08
+  gizmoTreeRadius: 80
 --- !u!114 &519772227
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -861,6 +866,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 2
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     sightCover: 1
     maxCoverHeight: 5
@@ -886,6 +897,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 0
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     - name: SmallTree_Stub
       prefab: {fileID: 8432258960026481866, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
@@ -904,6 +921,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 0
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     sightCover: 0
     maxCoverHeight: 2.5
@@ -928,6 +951,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 0
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     - name: Bush_Stub
       prefab: {fileID: 1301040729513061559, guid: c62992837f845bf4ea6feb789bcde0de,
@@ -945,6 +974,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 0
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     sightCover: 0
     maxCoverHeight: 2.5
@@ -968,6 +1003,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 0
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     sightCover: 0
     maxCoverHeight: 2.5
@@ -987,6 +1028,14 @@ MonoBehaviour:
   grassUnderTreeMult: 0.28
   grassClusterNoiseScale: 0.09
   grassClusterOffset: {x: 41.2, y: 8.7}
+  darkClusterCell: 16
+  darkCorridorHalf: 1.6
+  darkClusterBoost: 1.6
+  darkCorridorMult: 0
+  darkCorridorBushMult: 0.25
+  rootMoveCost: 2.75
+  rootMoveRadiusCells: 2
+  bushMoveCost: 2.2
   allVariants: []
   variantLayer: []
 --- !u!114 &519772228
@@ -1016,9 +1065,10 @@ MonoBehaviour:
   seeThroughAlpha: 0.72
   silhouetteColor: {r: 0.06, g: 0.06, b: 0.07, a: 1}
   coverRadius: 3.2
+  coverBehindCamera: 1.5
+  fadeCheckInterval: 0.5
   liveCheckEveryNFrames: 4
   liveRoot: {fileID: 0}
-  streamCheckEveryNFrames: 8
   drawTreeLetters: 1
   treeLetterColor: {r: 0.2, g: 0.85, b: 0.25, a: 1}
 --- !u!114 &519772229
@@ -1636,6 +1686,9 @@ MonoBehaviour:
     itemData: {fileID: 0}
     itemCount: 1
     pickupRadius: 1
+    weight: 1
+    targetHeight: 0
+    bushLike: 0
     mesh: {fileID: 0}
     noiseOffset: {x: 0, y: 0}
   - name: Grass 1
@@ -1655,6 +1708,9 @@ MonoBehaviour:
     itemData: {fileID: 0}
     itemCount: 1
     pickupRadius: 1
+    weight: 1
+    targetHeight: 0
+    bushLike: 0
     mesh: {fileID: 0}
     noiseOffset: {x: 0, y: 0}
   - name: Grass 1
@@ -1674,6 +1730,9 @@ MonoBehaviour:
     itemData: {fileID: 0}
     itemCount: 1
     pickupRadius: 1
+    weight: 1
+    targetHeight: 0
+    bushLike: 0
     mesh: {fileID: 0}
     noiseOffset: {x: 0, y: 0}
   waterLevel: 0.5
@@ -1683,6 +1742,45 @@ MonoBehaviour:
   drawRadius: 50
   randomSeed: 1
   seed: 42
+  streaming: 0
+  streamDensity: 0.2
+  streamMaxPerCell: 2
+  secondPlantChance: 0.2
+  streamSeed: 1337
+  requireGrassZone: 1
+  avoidTrees: 1
+  treeGapCells: 1
+  skipCover: 1
+  skipRoadsAndVerge: 1
+  streamRaycastHeight: 1
+  useCameraRotation: 1
+  streamSpriteEuler: {x: 45, y: 45, z: 0}
+  randomMirror: 1
+  streamHeightOffset: 0.02
+  streamDrawRadius: 56
+  streamUnloadExtra: 25
+  sectorsPerFrame: 1
+  bakeBudgetMs: 2
+  streamCheckEveryNFrames: 20
+  logBake: 1
+  bushClusters: 1
+  bushScaleMul: 1.45
+  bushClusterSpacing: 5
+  bushClusterChance: 0.6
+  bushNoiseScale: 0.06
+  bushNoiseThreshold: 0.4
+  bushMinPerCluster: 3
+  bushMaxPerCluster: 7
+  bushClusterRadius: 4.5
+  bushMinSpacing: 2.2
+  bushTreeGapCells: 1
+  bushSway: 1
+  bushTint: {r: 0.95, g: 1.12, b: 0.95, a: 1}
+  bushBrightness: 1.15
+  bushWindStrength: 0.1
+  bushWindSpeed: 0.9
+  bushPushRadius: 1.8
+  bushPushStrength: 0.55
 --- !u!4 &866895053
 Transform:
   m_ObjectHideFlags: 0
@@ -1714,7 +1812,7 @@ PrefabInstance:
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: -329.35074
+      value: -1083.8907
       objectReference: {fileID: 0}
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
@@ -1724,7 +1822,7 @@ PrefabInstance:
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 299.24014
+      value: 415.14017
       objectReference: {fileID: 0}
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
@@ -1832,7 +1930,7 @@ Transform:
   m_GameObject: {fileID: 948584312}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -365.91998, y: 2, z: 301.1}
+  m_LocalPosition: {x: -1120.4601, y: 2, z: 417.00003}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -1875,7 +1973,7 @@ PrefabInstance:
     - target: {fileID: 2062382714828310713, guid: b0cc3b9ddc8febc419d0035e663f9427,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: -354.62
+      value: -1109.16
       objectReference: {fileID: 0}
     - target: {fileID: 2062382714828310713, guid: b0cc3b9ddc8febc419d0035e663f9427,
         type: 3}
@@ -1885,7 +1983,7 @@ PrefabInstance:
     - target: {fileID: 2062382714828310713, guid: b0cc3b9ddc8febc419d0035e663f9427,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 313.29
+      value: 429.19003
       objectReference: {fileID: 0}
     - target: {fileID: 2062382714828310713, guid: b0cc3b9ddc8febc419d0035e663f9427,
         type: 3}
@@ -2168,7 +2266,7 @@ Transform:
   m_GameObject: {fileID: 1224455443}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -372.2, y: 2, z: 301}
+  m_LocalPosition: {x: -1126.7401, y: 2, z: 416.90002}
   m_LocalScale: {x: 1.4, y: 1.4, z: 1.4}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -2216,6 +2314,7 @@ MonoBehaviour:
   perception: {fileID: 0}
   locomotion: {fileID: 1224455444}
   pathfinder: {fileID: 0}
+  vanishOnDeath: 1
   spookRadius: 18
   stalkMin: 30
   stalkMax: 50
@@ -2231,6 +2330,12 @@ MonoBehaviour:
   pursueSpeed: 7
   fleeSpeed: 12
   pathRepathInterval: 0.4
+  stats: {fileID: 0}
+  vanishFleeSpeed: 0
+  vanishDistance: 30
+  vanishMinSeconds: 1.5
+  vanishMaxSeconds: 6
+  vanishShrinkSeconds: 0.5
   pressurePerSecond: 0.15
   autoCallWhenPressured: 0
 --- !u!114 &1224455450
@@ -2344,6 +2449,8 @@ MonoBehaviour:
   investigate: {fileID: 1224455452}
   stalker: {fileID: 1224455449}
   pathRepathInterval: 0.4
+  provokeMemory: 15
+  provokeSwingMargin: 1.5
 --- !u!114 &1224455454
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2381,6 +2488,7 @@ MonoBehaviour:
   useSight: 1
   omnidirectional: 0
   useCover: 1
+  simpleVision: 0
   usePhysicsLos: 0
   useHearing: 1
   useNotice: 1
@@ -2591,6 +2699,8 @@ MonoBehaviour:
   occupationInterval: 4
   presenceRadius: 100
   presenceInterval: 6
+  virtualAdvanceInterval: 2
+  virtualHexHopChance: 0.5
   player: {fileID: 0}
   pathfinder: {fileID: 0}
   wolfPrefab: {fileID: 4950279192017619235, guid: 7b2931f4ea9cc004886b33bd49d434ad,
@@ -2620,6 +2730,7 @@ MonoBehaviour:
   regroupJitter: 3
   logSlots: 1
   frontTokenHold: 3
+  frontTokenMaxExtend: 2.5
   packJumpInterval: 1.2
   maxPackFear: 500
   panicFearTiers: 2
@@ -2627,6 +2738,18 @@ MonoBehaviour:
   packFearDecayPerSecond: 8
   packRecoverFearPercent: 0.35
   packScatterMinDuration: 4
+  territoryRules: 1
+  territoryRings: 1
+  alphaDecideDelay: 2
+  gatherRadius: 60
+  driveMinWolves: 3
+  gatherSeconds: 8
+  letGoFearPercent: 0.6
+  letGoMinWolves: 2
+  letGoSeconds: 40
+  verdictForgetSeconds: 20
+  drivePressDistance: 4
+  fightWhenPlayerAtDen: 1
   woundAggroRadius: 8
   woundAggroPerDamage: 1
 --- !u!4 &1984545283
@@ -2722,7 +2845,7 @@ PrefabInstance:
     - target: {fileID: 9020503043081209430, guid: 2fc4152db5e4ff14094d0358a269dbfd,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: -332.27
+      value: -1086.81
       objectReference: {fileID: 0}
     - target: {fileID: 9020503043081209430, guid: 2fc4152db5e4ff14094d0358a269dbfd,
         type: 3}
@@ -2732,7 +2855,7 @@ PrefabInstance:
     - target: {fileID: 9020503043081209430, guid: 2fc4152db5e4ff14094d0358a269dbfd,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 307.2
+      value: 423.10004
       objectReference: {fileID: 0}
     - target: {fileID: 9020503043081209430, guid: 2fc4152db5e4ff14094d0358a269dbfd,
         type: 3}
@@ -2800,7 +2923,7 @@ PrefabInstance:
     - target: {fileID: 6023813002332552670, guid: f5ecb681312bfa5458b7a819b8e02e32,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: -347.82065
+      value: -1102.3607
       objectReference: {fileID: 0}
     - target: {fileID: 6023813002332552670, guid: f5ecb681312bfa5458b7a819b8e02e32,
         type: 3}
@@ -2810,7 +2933,7 @@ PrefabInstance:
     - target: {fileID: 6023813002332552670, guid: f5ecb681312bfa5458b7a819b8e02e32,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 308.18146
+      value: 424.08148
       objectReference: {fileID: 0}
     - target: {fileID: 6023813002332552670, guid: f5ecb681312bfa5458b7a819b8e02e32,
         type: 3}
@@ -2873,7 +2996,7 @@ PrefabInstance:
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
       propertyPath: m_LocalPosition.x
-      value: -339.72385
+      value: -1094.2639
       objectReference: {fileID: 0}
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
@@ -2883,7 +3006,7 @@ PrefabInstance:
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
       propertyPath: m_LocalPosition.z
-      value: 311.00067
+      value: 426.9007
       objectReference: {fileID: 0}
     - target: {fileID: 9101412512817737328, guid: 3c4a2284cf2d72447bdfe2b8724dc70e,
         type: 3}
