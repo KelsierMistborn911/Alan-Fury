@@ -8,6 +8,12 @@ public static class TrackFactory
 {
     static Transform _root;
 
+    /// <summary>Забыть корень (смена сцены): при следующем спавне найдётся / создастся заново.</summary>
+    public static void ResetRoot()
+    {
+        _root = null;
+    }
+
     public static Transform Root
     {
         get
@@ -42,17 +48,16 @@ public static class TrackFactory
         go.transform.SetParent(parent != null ? parent : Root, true);
         go.layer = 0; // Default — всегда видима
 
-        // Визуал: приплюснутый цилиндр (метка на земле), цвет по источнику
-        var mesh = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+        // Визуал: мягкое пятно на земле (квад с радиальным градиентом), цвет по источнику
+        var mesh = GameObject.CreatePrimitive(PrimitiveType.Quad);
         mesh.name = "Visual";
         mesh.transform.SetParent(go.transform, false);
-        mesh.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-        mesh.transform.localScale = new Vector3(0.55f, 0.04f, 0.55f);
+        mesh.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+        mesh.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+        mesh.transform.localScale = new Vector3(0.95f, 0.95f, 1f);
         Object.Destroy(mesh.GetComponent<Collider>());
 
         var rend = mesh.GetComponent<Renderer>();
-        if (rend != null)
-            rend.material = MakeMat(ColorFor(point.source, point.interaction));
 
         // Лёгкий «эффект»: дочерний куб-ветка / клок
         var accent = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -63,27 +68,17 @@ public static class TrackFactory
         accent.transform.localScale = AccentScale(point.interaction);
         Object.Destroy(accent.GetComponent<Collider>());
         var ar = accent.GetComponent<Renderer>();
-        if (ar != null)
-            ar.material = MakeMat(AccentColor(point.interaction));
 
         var mark = go.AddComponent<TrackMark>();
+        var gc = ColorFor(point.source, point.interaction);
+        gc.a = 0.75f;
+        var ac = AccentColor(point.interaction);
+        ac.a = 0.7f;
+        mark.AddSoft(rend, gc, TrackSoft.Radial);
+        mark.AddSoft(ar, ac);
         mark.Init(point);
+        TrackChainVisual.EnsureInstance();
         return mark;
-    }
-
-
-    static Material MakeMat(Color color)
-    {
-        Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
-        if (sh == null) sh = Shader.Find("Universal Render Pipeline/Lit");
-        if (sh == null) sh = Shader.Find("Unlit/Color");
-        if (sh == null) sh = Shader.Find("Sprites/Default");
-        if (sh == null) sh = Shader.Find("Standard");
-        var mat = new Material(sh);
-        if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
-        if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
-        mat.color = color;
-        return mat;
     }
 
     static Color ColorFor(TrackKind.Source source, TrackKind.Interaction interaction)

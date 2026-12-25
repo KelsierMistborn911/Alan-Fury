@@ -128,6 +128,11 @@ public class WolfTrailReader : MonoBehaviour
         if (_net == null || !_net.IsBuilt)
         {
             HideAll();
+            // звериных троп нет — охотничьи всё равно можно осмотреть
+            EnsurePlayer();
+            if (_player == null) return;
+            TickHunter();
+            HandleInput();
             return;
         }
         if (_net.Version != _netVersion) ResetState();
@@ -230,6 +235,8 @@ public class WolfTrailReader : MonoBehaviour
                 bestRead = i;
             }
         }
+
+        TickHunter();
 
         ApplySpots();
         if (sig != _lineSig)
@@ -452,6 +459,73 @@ public class WolfTrailReader : MonoBehaviour
         return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
+
+    // ================= охотничьи тропы =================
+
+    [Header("Охотничьи тропы")]
+    [Tooltip("Осмотр охотничьих троп (активных и недавно завершённых).")]
+    public bool inspectHunterTrails = true;
+    [Tooltip("Охотничью тропу можно осмотреть не дальше этого от её линии (м).")]
+    public float hunterInspectRadius = 6f;
+
+    bool _hunterNear;
+    HunterTrailNetwork.HunterTrailSample _hunterHit;
+
+    /// <summary>Охотничья тропа рядом — только если звериная тропа сейчас не предлагает чтение/поиск.</summary>
+    void TickHunter()
+    {
+        _hunterNear = false;
+        if (!inspectHunterTrails || _player == null || _mode != Mode.None) return;
+        var hn = HunterTrailNetwork.Instance;
+        if (hn == null || !hn.isActiveAndEnabled) return;
+        if (hn.TryFindNearestTrail(_player.position, Mathf.Max(1f, hunterInspectRadius), out _hunterHit))
+            _hunterNear = true;
+    }
+
+    void ReadHunter()
+    {
+        var sb = new System.Text.StringBuilder(128);
+        sb.Append("Охотничья тропа\nСледы волчьих лап уходят ");
+        Vector3 d = _hunterHit.direction;
+        sb.Append(Mathf.Abs(d.x) > Mathf.Abs(d.z) ? (d.x > 0f ? "на восток" : "на запад") : (d.z > 0f ? "на север" : "на юг"));
+        if (_hunterHit.active)
+        {
+            sb.Append(_hunterHit.returning ? "\nОхотник уже возвращается" : "\nОхотник прошёл недавно");
+        }
+        else if (_hunterHit.endedAt >= 0f)
+        {
+            float age = Mathf.Max(0f, Time.time - _hunterHit.endedAt);
+            if (age <= 180f) sb.Append("\nСлед свежий");
+            else if (age <= 900f) sb.Append("\nСлед недавний");
+            else sb.Append("\nСлед оставлен раньше в этой сессии");
+        }
+        _resultText = sb.ToString();
+        _resultUntil = Time.time + Mathf.Max(1f, resultSeconds);
+        _resultAnchor = _hunterHit.point;
+    }
+
+    string FreshnessLine(List<int> pts)
+    {
+        float last = -1f;
+        if (pts != null)
+            for (int k = 0; k < pts.Count; k++)
+            {
+                float t = _net.LastWolfPass(pts[k]);
+                if (t > last) last = t;
+            }
+        if (last >= 0f)
+        {
+            float age = Mathf.Max(0f, Time.time - last);
+            if (age <= 180f) return "Свежий след";
+            if (age <= 900f) return "Недавний след";
+            int mins = Mathf.Max(1, Mathf.RoundToInt(age / 60f));
+            return "Волки проходили здесь в этой сессии, около " + mins + " мин назад";
+        }
+        if (Time.timeSinceLevelLoad < 86400f)
+            return "Свежих проходов волков за эту сессию нет";
+        return "Следу больше дня";
+    }
+
     // ================= ввод: читать / искать =================
 
     void HandleInput()
@@ -473,10 +547,12 @@ public class WolfTrailReader : MonoBehaviour
         }
 
         if (!Input.GetKeyDown(interactKey)) return;
-        if (ScentMarkInReach()) return; // рядом обычная метка TrackMark — пусть её осматривают
+        if (TrackMark.HasPriorityInteract()) return; // рядом обычная метка TrackMark — пусть её осматривают
 
         if (_mode == Mode.Read && _target >= 0)
             Read(_target);
+        else if (_mode == Mode.None && _hunterNear)
+            ReadHunter();
         else if (_mode == Mode.Search && _target >= 0 && Time.time >= _cooldownUntil)
         {
             _searching = true;
@@ -487,12 +563,6 @@ public class WolfTrailReader : MonoBehaviour
         }
     }
 
-    bool ScentMarkInReach()
-    {
-        var m = TrackRegistry.FindNearest(_player.position, 4f);
-        if (m == null || !m.IsVisibleNow) return false;
-        return FlatDist(m.transform.position, _player.position) <= m.triggerRadius;
-    }
 
     float Chance(bool fresh, bool faint, float bonus)
     {
@@ -505,6 +575,7 @@ public class WolfTrailReader : MonoBehaviour
         _tmp.Clear();
         _net.CollectAlong(i, freeRevealDistance, _tmp);
         bool fresh = _net.AnyWolfPassed(_tmp);
+        string freshness = FreshnessLine(_tmp);
         Reveal(_tmp);
 
         if (_check[i] == 0)
@@ -519,7 +590,7 @@ public class WolfTrailReader : MonoBehaviour
 
         var sb = new System.Text.StringBuilder(128);
         sb.Append("Звериная тропа\nСледы когтей\nЧёрная жёсткая шерсть");
-        if (!fresh) sb.Append("\nСледу больше дня");
+        sb.Append('\n').Append(freshness);
         sb.Append(further ? "\nТропа читается дальше" : "\nДальше след не разобрать");
         _resultText = sb.ToString();
         _resultUntil = Time.time + Mathf.Max(1f, resultSeconds);
@@ -558,7 +629,9 @@ public class WolfTrailReader : MonoBehaviour
 
     void OnGUI()
     {
-        if (_net == null || !_net.IsBuilt || _player == null) return;
+        if (_player == null) return;
+        bool netOk = _net != null && _net.IsBuilt;
+        if (!netOk && !_hunterNear && !(Time.time < _resultUntil)) return;
         Camera cam = Cam();
         if (cam == null) return;
 
@@ -602,7 +675,19 @@ public class WolfTrailReader : MonoBehaviour
             }
         }
 
-        if (_mode == Mode.None || _target < 0) return;
+        if (_mode == Mode.None || _target < 0 || !netOk)
+        {
+            if (_mode == Mode.None && _hunterNear)
+            {
+                Vector3 hs = cam.WorldToScreenPoint(_hunterHit.point + Vector3.up * promptHeight);
+                if (hs.z < 0f) return;
+                string ht = $"[ {interactKey} ] Осмотреть охотничью тропу";
+                float hy = Screen.height - hs.y;
+                GUI.Label(new Rect(hs.x - 180f + 2f, hy - 36f + 2f, 360f, 32f), ht, shadow);
+                GUI.Label(new Rect(hs.x - 180f, hy - 36f, 360f, 32f), ht, style);
+            }
+            return;
+        }
         if (_mode == Mode.Search && Time.time < _cooldownUntil) return;
         Vector3 anchor = _mode == Mode.Read ? _net.PointPos(_target) : _player.position;
         Vector3 s = cam.WorldToScreenPoint(anchor + Vector3.up * promptHeight);

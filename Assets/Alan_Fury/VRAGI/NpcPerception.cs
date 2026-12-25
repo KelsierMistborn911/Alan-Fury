@@ -61,6 +61,8 @@ public class NpcPerception : MonoBehaviour
 
     [Header("Гизмо")]
     public bool drawGizmos = true;
+    [Tooltip("Рисовать Debug.DrawLine конуса в Play (только в редакторе, без тяжёлого обхода сетки MapGrid).")]
+    public bool drawPlayDebugLines = false;
     [Range(16, 96)] public int gizmoSegments = 48;
     public float gizmoY = 0.12f;
     public Color fieldColor = new Color(0.45f, 0.85f, 1f, 0.22f);
@@ -327,8 +329,10 @@ public class NpcPerception : MonoBehaviour
         }
         else
             TickSenses(Time.deltaTime);
-        if (drawGizmos && useSight && !simpleVision)
-            DrawSight((a, b, c) => Debug.DrawLine(a, b, c));
+#if UNITY_EDITOR
+        if (drawGizmos && drawPlayDebugLines && useSight && !simpleVision)
+            DrawSight((a, b, c) => Debug.DrawLine(a, b, c), drawGrid: false);
+#endif
     }
 
     void ResolvePlayer()
@@ -600,9 +604,10 @@ public class NpcPerception : MonoBehaviour
         return Mathf.Sqrt(dx * dx + dz * dz);
     }
 
+#if UNITY_EDITOR
     delegate void LineDraw(Vector3 a, Vector3 b, Color color);
 
-    void DrawSight(LineDraw line)
+    void DrawSight(LineDraw line, bool drawGrid = true)
     {
         Vector3 origin = transform.position;
         origin.y += gizmoY;
@@ -640,6 +645,8 @@ public class NpcPerception : MonoBehaviour
         line(origin, origin + Vector3.up * eyeOffset.y, edge);
         if (Seen != null)
             line(Eye, Seen.position + playerEyeOffset, edge);
+
+        if (!drawGrid) return;
 
         MapGrid grid = mapGrid;
         if (grid == null || !grid) grid = FindObjectOfType<MapGrid>();
@@ -681,11 +688,16 @@ public class NpcPerception : MonoBehaviour
         }
     }
 
-#if UNITY_EDITOR
     void OnDrawGizmos()
     {
         if (!drawGizmos || !useSight || simpleVision) return;
-        DrawSight((a, b, c) => { Gizmos.color = c; Gizmos.DrawLine(a, b); });
+        DrawSight((a, b, c) => { Gizmos.color = c; Gizmos.DrawLine(a, b); }, drawGrid: false);
+    }
+
+    void OnDrawGizmosSelected()
+    {
+        if (!drawGizmos || !useSight || simpleVision) return;
+        DrawSight((a, b, c) => { Gizmos.color = c; Gizmos.DrawLine(a, b); }, drawGrid: true);
     }
 #endif
 }

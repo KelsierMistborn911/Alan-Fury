@@ -262,6 +262,8 @@ public class HumanoidCombat : MonoBehaviour
     public float shockHeavy = 0.26f;
 
     public bool IsInShock => Time.time < _shockUntil;
+    /// <summary>Сколько секунд осталось до конца шока (для выбора STAGGER / FALL).</summary>
+    public float ShockRemaining => Mathf.Max(0f, _shockUntil - Time.time);
 
     protected struct StepSample
     {

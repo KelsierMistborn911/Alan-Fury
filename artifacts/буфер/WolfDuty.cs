@@ -218,7 +218,9 @@ public class WolfDuty : MonoBehaviour
         if (!live)
         {
             AdvanceAbstract();
+#if UNITY_EDITOR
             DrawFarCircle();
+#endif
             return;
         }
         if (GetComponent<WerewolfPackManager>() != null) return;
@@ -242,6 +244,10 @@ public class WolfDuty : MonoBehaviour
         if (Time.time >= _nextGoal)
             PickGoal(pack);
 
+        // Охотник на охотничьей тропе: цель каждый кадр (следующая точка, разворот назад, отдых).
+        if (_job == WerewolfPackManager.Occupation.Hunter && HunterTrailNetwork.TryGetGoal(transform, out var trailGoal))
+            _goal = trailGoal;
+
         if (_job == WerewolfPackManager.Occupation.Patrol)
             TryReport(pack);
 
@@ -251,6 +257,7 @@ public class WolfDuty : MonoBehaviour
         locomotion.MoveTo(_goal, speed, Time.deltaTime);
     }
 
+#if UNITY_EDITOR
     void DrawFarCircle()
     {
         float r = perception != null && perception.sightRange > 1f ? perception.sightRange : 24f;
@@ -266,6 +273,7 @@ public class WolfDuty : MonoBehaviour
             prev = next;
         }
     }
+#endif
 
     void PickGoal(WerewolfPackManager pack)
     {
@@ -277,7 +285,10 @@ public class WolfDuty : MonoBehaviour
                 _goal = pack.PatrolPoint(_patrolHex, _patrolIndex);
                 break;
             case WerewolfPackManager.Occupation.Hunter:
-                _goal = pack.HunterPoint(transform.position);
+                // Охотничья тропа (HunterTrailNetwork): из пущи наружу и обратно той же тропой.
+                // Сети нет или она выключена — как раньше, случайный гекс второго ряда.
+                if (!HunterTrailNetwork.TryGetGoal(transform, out _goal))
+                    _goal = pack.HunterPoint(transform.position);
                 break;
             case WerewolfPackManager.Occupation.Retinue:
                 _goal = pack.RetinuePoint(transform);

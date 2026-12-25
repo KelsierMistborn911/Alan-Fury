@@ -128,6 +128,9 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
     [Tooltip("Множитель кустов в коридоре (чтобы проход был виден и проходим).")]
     [Range(0f, 1f)] public float darkCorridorBushMult = 0.25f;
 
+    [Header("Отладка")]
+    public bool verboseLogs = false;
+
     [Header("Проходимость")]
     [Tooltip("Cost клеток корней вокруг ствола (кольца 1..rootMoveRadiusCells). Не понижает уже выставленный.")]
     public float rootMoveCost = 2.75f;
@@ -227,6 +230,7 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
             FillDefaultLayers();
         EnsureGrassLayer();
         BindForest();
+        EnsureGrassField();
 
         allVariants.Clear();
         variantLayer.Clear();
@@ -260,13 +264,16 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         int partSum = 0;
         for (int i = 0; i < allVariants.Count; i++)
             if (allVariants[i].parts != null) partSum += allVariants[i].parts.Count;
-        Debug.Log($"NaturePlacement: Init OK, variants={allVariants.Count}, parts={partSum}");
-        DumpSettings("Init");
+        if (verboseLogs)
+        {
+            Debug.Log($"NaturePlacement: Init OK, variants={allVariants.Count}, parts={partSum}");
+            DumpSettings("Init");
+        }
     }
 
     private void Start()
     {
-        DumpSettings("Start");
+        if (verboseLogs) DumpSettings("Start");
     }
 
     public void UpdateStreaming(Vector3 playerPos)
@@ -362,7 +369,7 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         for (int i = 0; i < allVariants.Count; i++)
             if (allVariants[i].sectorLists != null && allVariants[i].sectorLists.TryGetValue(key, out var l) && l != null)
                 n += l.Count;
-        if (n == 0 && (StreamStamp % 32) == 1)
+        if (verboseLogs && n == 0 && (StreamStamp % 32) == 1)
             Debug.Log($"[AF.Load] NaturePlacement сектор {sx},{sz} пуст (stamp={StreamStamp})");
     }
 
@@ -458,6 +465,7 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
                             ? streamGround.IsRoad(x, z)
                             : mapGrid != null && mapGrid.IsReady && mapGrid.HasFlag(x, z, MapGrid.OccupancyFlags.Road);
                         if (road) continue;
+                        if (stream && FootprintHitsRoadStream(x, z, layer.IsTree ? fp + 2 : fp)) continue;
 
                         if (useGrid)
                         {
@@ -542,12 +550,15 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
 
                 v.sectors[key] = SplitToBatches(list);
             }
-        float ms = (Time.realtimeSinceStartup - t0) * 1000f;
-        int inst = 0;
-        for (int i = 0; i < allVariants.Count; i++)
-            if (allVariants[i].sectorLists != null && allVariants[i].sectorLists.TryGetValue(key, out var ls) && ls != null)
-                inst += ls.Count;
-        Debug.Log($"[AF.Load] NaturePlacement.GenerateSector {sx},{sz} {ms:0.0}ms instances={inst} stamp={StreamStamp}");
+        if (verboseLogs)
+        {
+            float ms = (Time.realtimeSinceStartup - t0) * 1000f;
+            int inst = 0;
+            for (int i = 0; i < allVariants.Count; i++)
+                if (allVariants[i].sectorLists != null && allVariants[i].sectorLists.TryGetValue(key, out var ls) && ls != null)
+                    inst += ls.Count;
+            Debug.Log($"[AF.Load] NaturePlacement.GenerateSector {sx},{sz} {ms:0.0}ms instances={inst} stamp={StreamStamp}");
+        }
     }
 
     private void UnloadSector(int sx, int sz)
@@ -837,6 +848,7 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
     void BindForest()
     {
         if (leshiy == null) leshiy = GetComponent<Leshiy>();
+        if (leshiy == null) leshiy = FindObjectOfType<Leshiy>();
         if (forest == null && leshiy != null) forest = leshiy.forest;
         if (forest == null && leshiy != null)
         {
@@ -847,8 +859,30 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
             leshiy.WriteAreas();
             forest = leshiy.forest;
         }
+        if (forest == null && Application.isPlaying)
+        {
+            forest = ScriptableObject.CreateInstance<Forest>();
+            forest.name = "Forest_RuntimeDefault";
+            Debug.LogWarning("NaturePlacement: нет Leshiy/Forest — создан runtime Forest по умолчанию.");
+        }
         if (forest == null)
             Debug.LogWarning("NaturePlacement: нет Forest. Назначь Leshiy или создай файл Forest.");
+    }
+
+    void EnsureGrassField()
+    {
+        if (!Application.isPlaying) return;
+        if (FindObjectOfType<GrassField>() != null) return;
+        var gf = GetComponent<GrassField>();
+        if (gf == null) gf = gameObject.AddComponent<GrassField>();
+        gf.naturePlacement = this;
+        gf.natureRenderer = GetComponent<NatureRenderer>() ?? FindObjectOfType<NatureRenderer>();
+        if (gf.grassMaterial == null || gf.grassMaterial.shader == null
+            || gf.grassMaterial.shader.name != "Nature/GrassStrip")
+        {
+            var sh = Shader.Find("Nature/GrassStrip");
+            if (sh != null) gf.grassMaterial = new Material(sh) { name = "GrassStrip" };
+        }
     }
 
     private float EffectiveDensity(NatureLayer layer, Zone zone, int x, int z)
@@ -1077,6 +1111,19 @@ public class NaturePlacement : MonoBehaviour, CollectablePlant.IInstanceRemover
         for (int x = x0; x <= x1; x++)
             for (int z = z0; z <= z1; z++)
                 if (mapGrid.HasFlag(x, z, MapGrid.OccupancyFlags.Road))
+                    return true;
+        return false;
+    }
+
+    private bool FootprintHitsRoadStream(int cx, int cz, int fp)
+    {
+        if (streamGround == null) return false;
+        int hx = fp / 2;
+        int x0 = cx - hx, z0 = cz - hx;
+        int x1 = x0 + fp - 1, z1 = z0 + fp - 1;
+        for (int x = x0; x <= x1; x++)
+            for (int z = z0; z <= z1; z++)
+                if (streamGround.IsRoad(x, z))
                     return true;
         return false;
     }

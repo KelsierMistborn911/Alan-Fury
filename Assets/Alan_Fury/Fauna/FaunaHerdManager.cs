@@ -4,9 +4,9 @@ using UnityEngine;
 
 /// <summary>
 /// Сцена-синглтон фауны (первое оленье стадо).
-/// Ждёт Pathfinder.IsReady → строит тропы Road → спавнит herdSize оленей на старте сессии.
-/// Охота волков: stub NotifyHuntNearby + AudioClip.
-/// Второе стадо позже — НЕ этот слайс.
+/// Поддерживает как гекс-стрим (LocationStream + MapGrid.Streaming), так и классический Pathfinder.
+/// Строит тропы Road + визуальную тропу → спавнит herdSize оленей (префаб с безопасным fallback на капсулы).
+/// Охота волков: NotifyHuntNearby + AudioClip + DeerWolfHuntStub.
 /// </summary>
 public class FaunaHerdManager : MonoBehaviour
 {
@@ -17,8 +17,12 @@ public class FaunaHerdManager : MonoBehaviour
     public Pathfinder pathfinder;
     [Tooltip("MapGrid для штампа троп. Пусто — с pathfinder / FindObjectOfType.")]
     public MapGrid mapGrid;
+    [Tooltip("Стрим мира (hex). Пусто — FindObjectOfType.")]
+    public LocationStream locationStream;
     [Tooltip("Сеть троп. Пусто — GetComponent / создадим на этом GO.")]
     public DeerTrailNetwork trails;
+    [Tooltip("Наблюдатель охоты волков на оленей (stub). Пусто — создадим на этом GO.")]
+    public DeerWolfHuntStub wolfHuntStub;
 
     [Header("Спавн стада")]
     [Tooltip("Префаб оленя (Deer_001 или вариант с CC+Animator). На нём после спавна добавятся Brain/Loco/Perception.")]
@@ -27,9 +31,9 @@ public class FaunaHerdManager : MonoBehaviour
     [Range(3, 5)] public int herdSize = 4;
     [Tooltip("Радиус разброса спавна вокруг первой точки выпаса (м).")]
     public float spawnRadius = 6f;
-    [Tooltip("Автоспавн одного стада после готовности Pathfinder.")]
+    [Tooltip("Автоспавн одного стада после готовности карты.")]
     public bool spawnOnStart = true;
-    [Tooltip("Таймаут ожидания Pathfinder (сек). 0 = без лимита.")]
+    [Tooltip("Таймаут ожидания готовности карты (сек). 0 = без лимита.")]
     public float pathfinderWaitTimeout = 120f;
 
     [Header("Охота (stub)")]
@@ -39,6 +43,8 @@ public class FaunaHerdManager : MonoBehaviour
     [Range(0f, 1f)] public float huntVolume = 0.7f;
     [Tooltip("Минимальный интервал между воспроизведениями охоты (сек).")]
     public float huntCooldown = 8f;
+    [Tooltip("Радиус оповещения стада при охоте волка рядом (м).")]
+    public float huntAlertRadius = 45f;
 
     [Header("Отладка")]
     public bool logLifecycle = true;
@@ -96,10 +102,11 @@ public class FaunaHerdManager : MonoBehaviour
 
     public void EnsureRefs()
     {
-        if (_lookedUp && pathfinder != null && trails != null) return;
+        if (_lookedUp && mapGrid != null && trails != null && wolfHuntStub != null) return;
         _lookedUp = true;
 
         if (pathfinder == null) pathfinder = FindObjectOfType<Pathfinder>();
+        if (locationStream == null) locationStream = FindObjectOfType<LocationStream>();
         if (mapGrid == null)
         {
             if (pathfinder != null) mapGrid = pathfinder.mapGrid;
@@ -109,8 +116,13 @@ public class FaunaHerdManager : MonoBehaviour
         if (trails == null) trails = gameObject.AddComponent<DeerTrailNetwork>();
         trails.mapGrid = mapGrid;
         trails.pathfinder = pathfinder;
+        trails.locationStream = locationStream;
         if (trails.heightSource == null && pathfinder != null)
             trails.heightSource = pathfinder.heightSource;
+
+        if (wolfHuntStub == null) wolfHuntStub = GetComponent<DeerWolfHuntStub>();
+        if (wolfHuntStub == null) wolfHuntStub = gameObject.AddComponent<DeerWolfHuntStub>();
+        wolfHuntStub.herd = this;
 
         if (_huntSource == null)
         {
@@ -123,45 +135,71 @@ public class FaunaHerdManager : MonoBehaviour
         }
     }
 
+    bool IsWorldReadyForSpawn()
+    {
+        if (mapGrid == null)
+        {
+            if (pathfinder != null) mapGrid = pathfinder.mapGrid;
+            if (mapGrid == null) mapGrid = FindObjectOfType<MapGrid>();
+        }
+        if (locationStream == null) locationStream = FindObjectOfType<LocationStream>();
+        if (pathfinder == null) pathfinder = FindObjectOfType<Pathfinder>();
+
+        // Гекс-стрим: Pathfinder не строится — достаточно готовности MapGrid.
+        bool streamMode = (locationStream != null && locationStream.driveWorld)
+                          || (mapGrid != null && mapGrid.Streaming);
+        if (streamMode)
+            return mapGrid != null && mapGrid.IsReady;
+
+        // Классический режим: ждём Pathfinder + MapGrid, либо хотя бы готовые HeightMap + MapGrid.
+        if (pathfinder != null && pathfinder.IsReady && mapGrid != null && mapGrid.IsReady)
+            return true;
+
+        if (mapGrid != null && mapGrid.IsReady
+            && mapGrid.heightSource != null && mapGrid.heightSource.isGenerated)
+            return true;
+
+        return false;
+    }
+
     IEnumerator CoBootstrapAndSpawn()
     {
         EnsureRefs();
         float waited = 0f;
-        while (pathfinder == null || !pathfinder.IsReady)
+        while (!IsWorldReadyForSpawn())
         {
-            if (pathfinder == null) pathfinder = FindObjectOfType<Pathfinder>();
             waited += Time.deltaTime;
             if (pathfinderWaitTimeout > 0f && waited >= pathfinderWaitTimeout)
             {
-                Debug.LogWarning("[FaunaHerdManager] Pathfinder так и не стал IsReady — стадо не заспавнено.");
+                Debug.LogWarning("[FaunaHerdManager] Карта/MapGrid так и не стали готовы — стадо не заспавнено.");
                 yield break;
             }
             yield return null;
         }
 
-        // Дать MapGrid догнать, если Pathfinder уже ready.
-        if (mapGrid == null || !mapGrid.IsReady)
-        {
-            float gWait = 0f;
-            while ((mapGrid == null || !mapGrid.IsReady) && gWait < 30f)
-            {
-                if (mapGrid == null)
-                {
-                    if (pathfinder != null) mapGrid = pathfinder.mapGrid;
-                    if (mapGrid == null) mapGrid = FindObjectOfType<MapGrid>();
-                }
-                gWait += Time.deltaTime;
-                yield return null;
-            }
-        }
+        // Дать стриму один кадр на первичное наполнение окна.
+        yield return null;
 
         trails.mapGrid = mapGrid;
         trails.pathfinder = pathfinder;
+        trails.locationStream = locationStream;
         bool ok = trails.Build();
         if (!ok)
             Debug.LogWarning("[FaunaHerdManager] Тропы построены частично или не построены — спавним всё равно.");
 
         SpawnHerd();
+    }
+
+    /// <summary>Удалить текущих оленей стада (для чистого респавна из контекстного меню).</summary>
+    public void ClearHerd()
+    {
+        for (int i = 0; i < _herd.Count; i++)
+        {
+            if (_herd[i] != null)
+                Destroy(_herd[i].gameObject);
+        }
+        _herd.Clear();
+        _spawned = false;
     }
 
     /// <summary>Спавн одного стада (сессия). Повторный вызов игнорируется в этом слайсе.</summary>
@@ -175,16 +213,16 @@ public class FaunaHerdManager : MonoBehaviour
         }
         EnsureRefs();
 
-        // Капсулы по умолчанию / когда префаб не назначен — не abort'им видимость.
-        bool useCapsules = useDebugCapsules || deerPrefab == null;
+        bool wantCapsules = useDebugCapsules || deerPrefab == null;
+        bool pfReady = pathfinder != null && pathfinder.IsReady;
 
         Vector3 center;
         if (trails == null || trails.GrazeCount == 0)
         {
-            center = Vector3.zero;
-            if (pathfinder != null && pathfinder.IsReady)
+            center = ResolveFallbackSpawnCenter();
+            if (pfReady && pathfinder.ContainsWorld(center))
             {
-                Vector3 snap = pathfinder.NearestWalkableWorld(Vector3.zero, out bool found);
+                Vector3 snap = pathfinder.NearestWalkableWorld(center, out bool found);
                 if (found) center = snap;
             }
             if (trails != null)
@@ -197,21 +235,22 @@ public class FaunaHerdManager : MonoBehaviour
         }
 
         int count = Mathf.Clamp(herdSize, 3, 5);
+        int capsuleFallbackCount = 0;
         for (int i = 0; i < count; i++)
         {
             Vector2 disk = Random.insideUnitCircle * spawnRadius;
             Vector3 pos = center + new Vector3(disk.x, 0f, disk.y);
-            if (trails != null)
-                pos.y = trails.SampleY(pos);
-            if (pathfinder != null && pathfinder.IsReady && pathfinder.ContainsWorld(pos))
+            if (pfReady && pathfinder.ContainsWorld(pos))
             {
                 Vector3 snap = pathfinder.NearestWalkableWorld(pos, out bool found);
                 if (found) pos = snap;
             }
+            if (trails != null)
+                pos.y = trails.SampleY(pos);
 
             Quaternion rot = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
             GameObject go;
-            if (useCapsules)
+            if (wantCapsules)
             {
                 go = CreateDebugDeerCapsule("Deer_" + i, pos, rot);
             }
@@ -219,10 +258,25 @@ public class FaunaHerdManager : MonoBehaviour
             {
                 go = Instantiate(deerPrefab, pos, rot);
                 go.name = "Deer_" + i;
+                if (!IsPrefabInstanceHealthy(go))
+                {
+                    Debug.LogWarning($"[FaunaHerdManager] Префаб '{deerPrefab.name}' содержит missing script или не имеет видимого Renderer — fallback на debug-капсулу.");
+                    Destroy(go);
+                    go = CreateDebugDeerCapsule("Deer_" + i, pos, rot);
+                    capsuleFallbackCount++;
+                }
+                else if (go.GetComponent<CharacterController>() == null)
+                {
+                    CharacterController cc = go.AddComponent<CharacterController>();
+                    cc.height = 1.71f;
+                    cc.radius = 0.5f;
+                    cc.center = new Vector3(0f, 0.88f, 0f);
+                }
             }
 
             DeerLocomotion loco = go.GetComponent<DeerLocomotion>();
             if (loco == null) loco = go.AddComponent<DeerLocomotion>();
+            loco.trails = trails;
 
             DeerPerception perc = go.GetComponent<DeerPerception>();
             if (perc == null) perc = go.AddComponent<DeerPerception>();
@@ -238,11 +292,46 @@ public class FaunaHerdManager : MonoBehaviour
         _spawned = true;
         if (logLifecycle)
         {
-            string mode = useCapsules ? "debug-капсулы" : "prefab";
+            string mode = wantCapsules
+                ? "debug-капсулы"
+                : (capsuleFallbackCount > 0 ? $"prefab (fallback капсул: {capsuleFallbackCount})" : "prefab");
+            string nav = pfReady ? "Pathfinder" : "HexStream";
             int grazeN = trails != null ? trails.GrazeCount : 0;
             int wpN = trails != null ? trails.WaypointCount : 0;
-            Debug.Log($"[FaunaHerdManager] Стадо {count} ({mode}) у {center}, точек выпаса={grazeN}, wp={wpN}.");
+            Debug.Log($"[FaunaHerdManager] Стадо {count} ({mode}, {nav}) у {center}, точек выпаса={grazeN}, wp={wpN}.");
         }
+    }
+
+    Vector3 ResolveFallbackSpawnCenter()
+    {
+        Transform player = PlayerRegistry.ResolvePrimary();
+        if (player != null)
+            return player.position + new Vector3(20f, 0f, 20f);
+        if (mapGrid != null && mapGrid.IsReady)
+            return mapGrid.Origin + new Vector3(mapGrid.Width * mapGrid.TileSize * 0.5f, 0f, mapGrid.Depth * mapGrid.TileSize * 0.5f);
+        return Vector3.zero;
+    }
+
+    static bool IsPrefabInstanceHealthy(GameObject instance)
+    {
+        if (instance == null) return false;
+
+        // Проверка на missing scripts на корне и детях.
+        Component[] all = instance.GetComponentsInChildren<Component>(true);
+        for (int i = 0; i < all.Length; i++)
+        {
+            if (all[i] == null)
+                return false;
+        }
+
+        // Проверка наличия хотя бы одного активного Renderer.
+        Renderer[] renderers = instance.GetComponentsInChildren<Renderer>(false);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i] != null && renderers[i].enabled)
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -263,7 +352,6 @@ public class FaunaHerdManager : MonoBehaviour
         cc.skinWidth = 0.08f;
         cc.minMoveDistance = 0.001f;
 
-        // Visual child: Unity capsule mesh is ~2 tall, radius ~0.5, centered at origin.
         GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Capsule);
         visual.name = "Visual";
         visual.transform.SetParent(go.transform, false);
@@ -303,8 +391,8 @@ public class FaunaHerdManager : MonoBehaviour
     }
 
     /// <summary>
-    /// Stub охоты: волки (или дизайн позже) зовут, когда бьют оленей рядом.
-    /// Игрок слышит huntSound с позиции huntOrigin.
+    /// Stub охоты: вызывается DeerWolfHuntStub (или внешним кодом), когда волк рядом со стадом.
+    /// Проигрывает huntSound в позиции huntOrigin и оповещает ближайших оленей.
     /// </summary>
     public void NotifyHuntNearby(Vector3 huntOrigin)
     {
@@ -312,6 +400,8 @@ public class FaunaHerdManager : MonoBehaviour
         _lastHuntTime = Time.time;
 
         EnsureRefs();
+        AlertHerdOfHunt(huntOrigin);
+
         if (huntSound == null)
         {
             if (logLifecycle)
@@ -320,14 +410,24 @@ public class FaunaHerdManager : MonoBehaviour
         }
 
         if (_huntSource != null)
-        {
             _huntSource.transform.position = huntOrigin;
-            // AudioSource на менеджере: PlayOneShot без 3D-позиции источника.
-            // Для позиционного звука — временный PlayClipAtPoint.
-        }
         AudioSource.PlayClipAtPoint(huntSound, huntOrigin, huntVolume);
         if (logLifecycle)
             Debug.Log($"[FaunaHerdManager] Hunt sound @ {huntOrigin}");
+    }
+
+    void AlertHerdOfHunt(Vector3 huntOrigin)
+    {
+        float radSqr = huntAlertRadius * huntAlertRadius;
+        for (int i = 0; i < _herd.Count; i++)
+        {
+            DeerBrain b = _herd[i];
+            if (b == null || b.perception == null) continue;
+            Vector3 d = b.transform.position - huntOrigin;
+            d.y = 0f;
+            if (d.sqrMagnitude <= radSqr)
+                b.perception.NotifyExternalThreat(huntOrigin, DeerPerception.ThreatLevel.Flee, 3.5f);
+        }
     }
 
     public void NotifyDeerDespawned(DeerBrain brain)
@@ -355,11 +455,12 @@ public class FaunaHerdManager : MonoBehaviour
         return true;
     }
 
-    /// <summary>Ручная кнопка из контекстного меню / тестов.</summary>
+    /// <summary>Ручная кнопка из контекстного меню / тестов (чистит старое стадо перед респавном).</summary>
     [ContextMenu("Spawn Herd Now")]
     void ContextSpawn()
     {
-        _spawned = false;
+        ClearHerd();
+        EnsureRefs();
         if (trails != null && !trails.IsBuilt) trails.Build();
         SpawnHerd();
     }

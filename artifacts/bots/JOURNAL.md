@@ -10,6 +10,103 @@
 
 ## Последние изменения (новые сверху)
 
+### 2026-12-25 / Henryn (починка системы оленей, фауны и звериных троп)
+- Гекс-стрим и спавн: `FaunaHerdManager.cs` (+145/−44) стартует стадо по готовности `MapGrid` в `LocationStream.driveWorld` без 120-сек ожидания `Pathfinder`, добавлен `ClearHerd()` для `Spawn Herd Now` и runtime-проверка `IsPrefabInstanceHealthy` с автоматическим fallback на debug-капсулу.
+- Тропы и цикл выпаса: `DeerTrailNetwork.cs` (+386/−54) передаёт абсолютные координаты в `LocationStream.ZoneAt`, равномерно сэмплирует всё окно (с fallback-кольцом), перештамповывает `OccupancyFlags.Road` по фактическим вейпоинтам при каждом сдвиге окна `MapGrid`, строит визуальную ленту тропы `DeerTrailMesh` по рельефу и корректно считает `EdgeExitPoint`. `DeerBrain.cs` (+113/−31) после выпаса идёт к `(_wpIndex + 1) % WaypointCount` без пропуска вейпоинтов, ослабляет сплочённость у точек выпаса и обходит стволы feeler'ами без `Pathfinder`. `DeerLocomotion.cs` (+51/−16) использует `trails.SampleY` (и `RaycastNonAlloc` без самопопадания), гравитацию в `Stop()` и проверку `_cc.enabled`.
+- Префаб и охота волков: с `Assets/ithappy/Animals_FREE/Prefabs/Deer_001.prefab` (в `.gitignore`) сняты 2 missing scripts; добавлен `DeerWolfHuntStub.cs` (новый, +205) + `DeerPerception.NotifyExternalThreat` (+31/−1) для `Notice / ChaseStub` и `NotifyHuntNearby` без правок скриптов волков.
+- Не трогались: волки, `Tracks/`, `Nature/`, анимации игрока. Комментарий: `artifacts/comments/2026-12-25/fauna-deer-fix.md`.
+- Статус: csc (Runtime 178 скриптов) — 0 ошибок, 0 предупреждений в файлах фауны; в Play не проверялось. Коммита нет.
+
+### 2026-12-25 / Lesovik (фиксы природы, стриминга и растительности)
+- DEMKA: подключён `Nature/Forest.asset` к `NaturePlacement` (`Scenes/DEMKA.unity`), в `NaturePlacement.cs` добавлены поиск `Leshiy` по сцене, runtime-фоллбэк `Forest` и `EnsureGrassField()` (создаёт и привязывает `GrassField` с `Nature/GrassStrip`, если в сцене нет `Leshiy`).
+- SampleScene: выключены (`enabled: 0`) пустые слои «Кусты» на `Leshiy` и `NaturePlacement` (визуальные кусты уже рисует `SpriteVegetationPlacer`).
+- Утечка мешей: в `ChunkedTerrainBuilder.ReleaseStreamChunk` добавлен `DestroyRuntimeMeshes` (освобождает runtime-меши чанка и дочерней дороги `Road` без двойного Destroy и без удаления ассетов), в `LocationStream.OnDestroy` — очистка `_roadMat`.
+- Высоты и гексы: единые `RegionLayout.HexSeed` и `RegionLayout.HexBaseHeight` для `RegionHexMap.CreateHex` и `LocationStream.HexHeight` (с документацией сглаживания); `LocationStream.DensityAt` переведён на центр клетки `(x + 0.5f)`.
+- Дороги в hex-режиме: в `NaturePlacement` добавлен `FootprintHitsRoadStream` (для деревьев `fp + 2`), чтобы кроны не залезали на дорогу.
+- Логи и fade: добавлен `verboseLogs = false` в `NaturePlacement`, `NatureRenderer`, `GrassField`, `LocationStream`, и `logBake = false` в `SpriteVegetationPlacer` + сценах; в `NatureRenderer.DrawFadingOne` реализована фаза затемнения `t < 1` через `_oneBlock` (без аллокаций). Instancing для ProPixelizer не трогался.
+- Файлы: `NaturePlacement.cs` (+57/−10), `NatureRenderer.cs` (+40/−4), `GrassField.cs` (+5/−1), `ChunkedTerrainBuilder.cs` (+46/−0), `LocationStream.cs` (+27/−11), `RegionHexMap.cs` (+21/−2), `SpriteVegetationPlacer.cs` (+4/−3), `DEMKA.unity` (+2/−2), `SampleScene.unity` (+3/−3).
+- Бэкап: `artifacts/backup-2026-12-25-nature-fixes/`; буфер: `artifacts/буфер/`; комментарий: `artifacts/comments/2026-12-25/природа_стриминг_фиксы.md`.
+- Статус: csc Runtime и Editor — 0 ошибок, 0 предупреждений в изменённых файлах; в Play не проверялось. Коммита нет.
+
+### 2026-12-25 / Borislav (пост-пулл фиксы: анимации Степана, мусор, спавн баньши/призрака, копейщики)
+- Анимации: новый `Assets/Alan_Fury/Player/Controller/StepanAnimDriver.cs` сам вешается на персонажей с `AKER_A_K` и через `HasState` + `CrossFadeInFixedTime` запускает `Dodge` (уворот), `SNEAK IDLE`/`SNEAK_Walk` (`IsSneaking`), `AKER_LEVITATE` (ульта `IsUltActive`), `STAGGER` (лёгкий шок), `FALL`→`STAND_UP` (тяжёлый шок; при смерти — `FALL` и лежит), `BASH_1`→`BASH_2` (слой LeftArm, вместо старых `Boxing`/`Sword And Shield Block`). Контроллер не менялся, старые переходы и `BLOCKING` целы. `HumanoidCombat.cs` (+2/−0): свойство `ShockRemaining`.
+- Мусор: `Assets/Alan_Fury.zip` + `.meta`, пустая `Assets/Alan_Fury/artifacts` + `artifacts.meta` перенесены в `artifacts/backup-postpull-fixes/`.
+- Спавн: новый `Assets/Alan_Fury/Map/PostPullEnemyBootstrap.cs` в сцене с `LocationStream` создаёт `BansheeDenPoint (auto)` и ставит `ghost-set (1).prefab` рядом с игроком, если их нет. Сцены не правились (Unity был открыт).
+- Копейщики: новый `VRAGI/Skeletons/SkeletonSpearman.prefab`, назначен в `spearmanPrefab` у `Mr Dudec.prefab` (+3). `Mr Dudec` в сценах не стоит.
+- Проверка: csc 0 ошибок (runtime 177 с/без UNITY_EDITOR, Editor 5). В Play не проверялось. Коммита нет.
+- Бэкап: `artifacts/backup-postpull-fixes/`; буфер: `artifacts/буфер/postpull-fixes/`; комментарий: `artifacts/comments/2026-12-25/пост_пулл_фиксы.md`.
+
+### 2026-12-25 / Rocky I (починка звериных и охотничьих троп)
+
+- 1. Патрульные волки ходят по сети звериных троп
+- `Tracks/WolfTrails/WolfTrailNetwork.cs`: новые `TryGetPatrolPoint(hexIndex, pointIndex, out point, out count)` и `TryNextPatrolIndex(...)`. Для каждого внешнего гекса пущи собирается кольцо из контрольных точек сети вокруг него (контур центрального гекса + границы + внешний край, без спиц), точки упорядочены по углу. Кольцо пересобирается при перестройке сети.
+- `VRAGI/Fury/WolfDuty.cs`: патруль (живой и далёкий/Abstract) берёт цели через `PatrolGoal` / `NextPatrolIndex` — из кольца сети, а если сети нет или кольцо не собралось — как раньше `WerewolfPackManager.PatrolPoint` / `NextPatrolPoint`. Живой патруль теперь ведёт `WolfDuty` и переключает точку при подходе ближе `patrolArriveDistance` (4 м).
+- `WerewolfPackManager.AdvanceVirtual`: виртуальный патруль тоже переходит по точкам кольца сети (с тем же запасным вариантом).
+
+- 2. Один источник MoveTo у живых охотников и патрульных
+- `WolfDuty.DrivesMove(Component)`: true, если живой волк с `WolfDuty` сейчас ведётся им (патруль или охотник) и не занят боем/слежкой/охотой стаи.
+- `WerewolfHuntPatrol.Update`: при `DrivesMove` не вызывает `Follow` (ни по маршруту, ни при разбросе); взгляд по сторонам, остановки, броски и передача сведений остаются. `WolfDuty.BlocksMove` не менялся.
+
+- 3. Виртуальные охотники
+- `HunterTrailNetwork.AdvanceVirtualHunter(id, body, ref virtualPosition, dt, speed)`: двигает выход от `virtualPosition` на speed·dt — к ключевой точке, наружу, 6 с на дальнем конце, обратно, 12 с отдыха, новый выход. Ключ выхода — Transform тела (сохраняется и у выключенного тела), поэтому после материализации волк продолжает тот же выход. Если тела нет — ключ по стабильному id записи.
+- `WerewolfPackManager.AdvanceVirtual`: для записей в режиме Virtual с ролью Hunter вызывает этот метод (шаг 3,1 м/с × `virtualAdvanceInterval`). Фильтр `PresenceMode.Virtual` от WerewolfFix сохранён.
+
+- 4. Осмотр охотничьих троп
+- `HunterTrailNetwork.TryFindNearestTrail(world, maxDist, out HunterTrailSample)`: ближайшая точка линии активной или недавно завершённой (история) охотничьей тропы, направление вдоль тропы, активность, возврат, время завершения.
+- `WolfTrailReader`: если звериная тропа не предлагает чтение/поиск, а рядом (6 м) есть охотничья тропа — `[E] Осмотреть охотничью тропу` → «Охотничья тропа / Следы волчьих лап уходят на … / Охотник прошёл недавно | Охотник уже возвращается | След свежий | След недавний | След оставлен раньше в этой сессии». Работает и когда сети звериных троп нет. Приоритет [E] у метки TrackMark (правка Ginger) сохранён.
+
+- 5. Честная свежесть следа
+- Вместо «Следу больше дня» при отсутствии проходов в этой сессии: если волк проходил участок — «Свежий след» (≤3 мин), «Недавний след» (≤15 мин) или «Волки проходили здесь в этой сессии, около N мин назад»; если проходов не было — «Свежих проходов волков за эту сессию нет», и только если сессия длится больше суток — «Следу больше дня».
+
+- Оговорки
+- Кольцо патруля строится по углу вокруг центра внешнего гекса; форма зависит от извива троп — проверить в Scene view.
+- Компиляция: Roslyn Unity 2022.3.47f1 (Assembly-CSharp, с UNITY_EDITOR и без) — 0 ошибок. В Play не проверялось.
+- Во время работы WerewolfFix перезаписал `WolfDuty.cs` и `WerewolfPackManager.cs`; правки наложены заново поверх его версии, его изменения сохранены.
+- Копии: `artifacts/буфер/trails-fix-2026-12-25/`; исходники до правок: `artifacts/backup-trails-fix-2026-12-25/`. Коммита нет.
+
+### 2026-12-25 / Ginger (правки следов / запаха)
+- Система следов в `Assets/Alan_Fury/Tracks/`: следы живут до конца сессии, волки идут по цепочке, спавн реже и от окружения, приоритет [E] у ближайшей метки, подключены следы оленей. Локомоция/стая волков, `WerewolfInvestigate`, природа, олени и анимации не трогались.
+- Файлы: `TrackRegistry.cs` (+2/−2), `TrackChain.cs` (+3/−3), `TrackPoint.cs` (+15/−4), `TrackFactory.cs` (+6/−0), `TrackBootstrap.cs` (+58/−4), `TrailSpawner.cs` (+24/−3), `WolfTrackSensor.cs` (+188/−6), `TrackMark.cs` (+72/−0), `WolfTrails/WolfTrailReader.cs` (+1/−7), `Map/WolfSummonPoint.cs` (+1/−0).
+- Время жизни точек 110 → 0 = без истечения; `TrackBootstrap` переживает смену сцены и чистит реестр/корень фабрики при загрузке новой сцены. `WolfTrackSensor` сам переставляет cue на следующую метку цепочки, на голове — вперёд по `SuggestedDirection`, пройденные метки помнит 90 с. `sampleMeters` 4 → 8, полный шанс только на трудной клетке / у дерева / в укрытии, на открытой земле ×0,12. `TrackMark.HasPriorityInteract()` — одно нажатие E осматривает только ближайшую метку; `WolfSummonPoint` уступает следу. `TrackBootstrap` вешает `TrailSpawner` с `Source.Deer` на объекты с `DeerBrain`. `CollectablePlant` не трогала (создаётся природой).
+- Бэкап: `artifacts/backup-2026-12-25-tracks/`; копии: `artifacts/буфер/tracks-scent/`; комментарий: `artifacts/comments/2026-12-25/tracks-fixes.md`.
+- Статус: Roslyn 0 ошибок, 0 предупреждений (Runtime и UNITY_EDITOR), в Unity Play не проверялось. Коммита нет.
+
+### 2026-12-25 / WerewolfFix (критические баги оборотней)
+- Починены критические баги стаи, локомоции, боя и восприятия в `Assets/Alan_Fury/` (природа, следы, олени, скелеты и анимации игрока не трогались).
+- Файлы (изменение к предыдущему состоянию): `VRAGI/Fury/WerewolfSurroundBrain.cs` (+12/−3), `VRAGI/Fury/WerewolfCombat.cs` (+46/−5), `VRAGI/Fury/Pack/WerewolfPackManager.cs` (+139/−58), `VRAGI/NpcPerception.cs` (+17/−5), `VRAGI/Fury/WerewolfLocomotion.cs` (+23/−4), `VRAGI/Fury/WolfDuty.cs` (+4/−0), `VRAGI/Fury/Pack/WerewolfHowl.cs` (+6/−4).
+- Исправлено: гистерезис кольца окружения 20–32 м (`WerewolfSurroundBrain`); проверка дистанции/живости/одиночной хватки, урон прыжка и прерывание прыжка в воздухе (`WerewolfCombat`); назначение `Occupation.Patrol` в мире и охоте, сохранение `CharacterController` в `PlaceOnPatrol`, убран двойной `AdvanceAbstract`, фильтр `PresenceMode.Virtual` в `AdvanceVirtual`, фикс `CollapseIntoDen`/`MaterializeOneResting`, раздельный фронт-токен на Акера/Скамиуса и фронтальный `RequestJump` (`WerewolfPackManager`); `DrawSight`/`DrawFarCircle` в `#if UNITY_EDITOR` без тяжёлого обхода сетки в Play (`NpcPerception`, `WolfDuty`); полная остановка `_vaulting`/`IsClinging` при смерти и гравитация в `TickClingHold` (`WerewolfLocomotion`); убрано эхо `Rally` на `Rally` и GC в `EnsureCdArray` (`WerewolfHowl`).
+- Копии: `artifacts/буфер/`; комментарий: `artifacts/comments/2026-12-25/werewolf-critical-fixes.md`.
+- Статус: Roslyn Runtime + `UNITY_EDITOR` — 0 новых ошибок (осталась только старая `ProPixelizer` `cameraDepthTarget`), в Unity Play не проверялось. Коммита нет.
+
+### 2026-12-25 / Lesovik (баньши и территория 1 гекс)
+- Новые скрипты в `Assets/Alan_Fury/Banshee/`: `BansheeDenPoint.cs` (+237), `BansheeScream.cs` (+316), `BansheeBrain.cs` (+533). Готовых файлов в буфере/scripts не было — создано с нуля под живые API.
+- `Assets/Alan_Fury/Map/RegionMap/RegionHexMap.cs` (+32/−0): в `RegionLayout` добавлены `BansheeHex` (1 маленький гекс рядом с Воющей пущей; `seed=42 shift=1 Howling=(-1,0) HowlingCenterSmall=(-2,-1) BansheeHex=(-4,-1) BansheeSuper=(-2,0)`), `BansheeSuper`, `IsBansheeHex` и `KindAtTerrain` → «территория баньши» без сдвига существующего RNG.
+- `Assets/Alan_Fury/Map/LocationStream.cs` (+5/−0): в Gizmos добавлены подпись «баньши» и фиолетовая рамка её гекса.
+- Логика: наземный патруль через `HumanoidLocomotion` + `Pathfinder` в пределах одного гекса + буфер 20 м; ближний бой через `HumanoidCombat` (`TryHoldAttack` / `TryLightForm`); круговой (спец) и конусный крики без `Update` (расчёт строго в момент каста, `MapGrid.SightCoverMode.Full` глушит, `MaxHeight` режет, направленный блок щитом/оружием снижает урон и отброс).
+- Бэкап: `artifacts/backup-2026-12-25-banshee/`; буфер: `artifacts/буфер/` и `artifacts/буфер/banshee/`; комментарий: `artifacts/comments/2026-12-25/banshee.md`.
+- Статус: csc 0 ошибок, 0 предупреждений в новых/изменённых файлах (Runtime 175 / Editor 180 скриптов), в Play не проверялось. Коммита нет.
+
+### 2026-12-25 / WerewolfFix
+- Интеграция системы отрядов скелетов (стратегия-стиль) и субтитров команд в `Assets/Alan_Fury/`; волки не трогались.
+- Файлы: `VRAGI/Skeletons/SkeletonSpearmanBrain.cs` (новый, +257), `VRAGI/Skeletons/SkeletonSquad.cs` (+288/−43), `VRAGI/Skeletons/SkeletonArcherBrain.cs` (+2/−6), `VRAGI/Skeletons/SkeletonBrain.cs` (+12/−9), `UI/SubtitleSystem.cs` (новый, +103).
+- Исправлены ошибки компиляции (`SetThreat` → `DesignateTarget`, `TryHoldAttack(false)` → `TryThrust()`), убран покадровый спам звука/субтитров в приказах, `IsCaptain` расширен на копейщиков, `AllInSlots` не блокирует залпы при атаке копейщиков, в `SubtitleSystem` шрифт переведён на `LegacyRuntime.ttf`.
+- Копии: `artifacts/буфер/Skeleton/` и `artifacts/буфер/SubtitleSystem.cs`; комментарий: `artifacts/comments/2026-12-25/skeleton-squads-integration.md`.
+- Статус: Roslyn 0 новых ошибок (осталась только старая `ProPixelizer` `cameraDepthTarget`), в Unity Play не проверялось. Коммита нет.
+
+### 2026-12-25 / Borislav (возврат призрака с дронами и боем)
+- `Assets/Alan_Fury/VRAGI/GHOST/`: `GhostHost.cs` (+255/−0, бой: плевок, кислота вблизи, атаки эскорта, взрыв дронов, бегство, фаза 2), `GhostFlyer.cs` (+95/−1, пролёт с уроном, залп фазы 2), `GhostStats.cs` (+2/−0, LastHitTime). Новые `GhostSpit.cs` (липкий плевок: урон + замедление + горение) и `GhostBurn.cs` (горение, тик раз в 0.5 с) + .meta (guid fb1ae7791f4140368d880a65c0d86390 / ee65525fbcb64533ac7a898509621d7f).
+- `Assets/Alan_Fury/Humanoid/HumanoidLocomotion.cs` (+24/−1): НЕ заменён приложенным файлом (тот старее, без правок дриад/ульты/шага) — влит только `ApplySlow(mult, duration)` + `SlowMult()`, множитель применяется рядом с ExternalSlowMultiplier (замедление пней сохранено).
+- Префабы уже были: хост `ghost-set (1).prefab` (GhostHost + GhostStats + NpcPerception), летун `ghost-set 1.prefab` (GhostFlyer + GhostStats + NpcPerception, модель ghost-set.fbx). В хосте `escortPrefab` был пуст — подключён `ghost-set 1.prefab`. В сценах призрака нет, в сцены не добавлял.
+- Бэкап: artifacts/backup-ghost-restore/; копии: artifacts/буфер/ghost-restore/.
+- Статус: csc Unity 2022.3.47f1 — 0 ошибок (175 runtime-скриптов, с UNITY_EDITOR и без; editor-сборка тоже 0 ошибок), в Play не проверялось. Коммита нет.
+
+### 2026-12-20 / Lesovik (дриады и пни-миньоны)
+- Новые скрипты в `Assets/Alan_Fury/VRAGI/Dryads/`: `DryadStats.cs` (+94), `DryadArrow.cs` (+248), `StumpMinion.cs` (+458), `DryadBrain.cs` (+449), `DryadTerritory.cs` (+463).
+- `Assets/Alan_Fury/Humanoid/HumanoidLocomotion.cs` (+36/−0): добавлено складывающееся внешнее замедление (`SetExternalSlow`/`ClearExternalSlow`, пол 0.2) для пней без изменения базовых скоростей.
+- Логика: лесной патруль через `Pathfinder` без воя; при входе — предупредительный выстрел у ног и субтитр «вам здесь не рады»; в бою — стрельба каждые 6 с (пробитие 28 урона или блочный тупой отброс); при сближении — постоянные пни вылезают из деревьев/кустов `NaturePlacement`, прилипают и складывают замедление; авто-бутстрап тестовой территории в ~48 м от старта.
+- Бэкап: `artifacts/backup-2026-12-20-dryads/`; буфер: `artifacts/буфер/dryads/` (+ `HumanoidLocomotion.cs`); комментарий: `artifacts/comments/2026-12-20/dryads.md`.
+- Статус: csc 0 ошибок, 0 предупреждений (168 скриптов, runtime + UNITY_EDITOR), в Play не проверялось. Коммита нет.
+
 ### 2026-12-12 / Skamius I (самостоятельный гравилуч Скамиуса по дальним; E-задача не применялась)
 - SkamiusBrain.cs (+117/−8): новый TickRangedBeam — в Free/Follow/Behind сам находит дальнего видимого врага в кольце ~8–21 м (раньше цель бралась только в радиусе ближнего боя: 14 м Free, 9 м строй, плюс поводок 22 м от Акера) и стреляет с места, не бросая строй. Близкий видимый враг — луч не используется (алебарда и увороты). Слот Q1 больше не блокирует авто-луч (молчит только пока луч занят игроком). Логи пропуска при logCombat. Самостоятельный выбор цели не менялся.
 - E / SquadCombatInteract в Assets не попали, откатывать нечего. Zip C:\Users\XPC\AlanFury_skamius_coop_src.zip оставлен (удаление — только с согласия Кельси).

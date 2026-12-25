@@ -24,6 +24,9 @@ public class LocationStream : MonoBehaviour, ICellGround
     public float hexSize = 200f;          // сторона гекса в метрах (~400 м в ширину)
     public int chunkCells = 16;
 
+    [Header("Отладка")]
+    public bool verboseLogs = false;
+
     [Header("Окно стрима")]
     public int loadRadiusChunks = 3;
     public int unloadRadiusChunks = 5;
@@ -546,10 +549,8 @@ public class LocationStream : MonoBehaviour, ICellGround
         long key = HexKey(q, r);
         if (_hexHeights.TryGetValue(key, out float h)) return h;
 
-        // та же формула, что в RegionHexMap
-        var rnd = new System.Random(SeedFor(q, r));
-        float raw = forestBase + ((float)rnd.NextDouble() - 0.5f) * forestVariation;
-        h = Mathf.Max(heightStep, Mathf.Round(raw / heightStep) * heightStep);
+        // общая детерминированная формула с RegionHexMap (RegionLayout.HexBaseHeight)
+        h = RegionLayout.HexBaseHeight(seed, q, r, forestBase, forestVariation, heightStep);
         _hexHeights[key] = h;
         return h;
     }
@@ -573,8 +574,8 @@ public class LocationStream : MonoBehaviour, ICellGround
 
     public float DensityAt(int x, int z)
     {
-        float wx = x * tileSize;
-        float wz = z * tileSize;
+        float wx = (x + 0.5f) * tileSize;
+        float wz = (z + 0.5f) * tileSize;
         var hex = WorldToHex(new Vector3(wx, 0f, wz));
         return RegionLayout.DensityScaleTerrain(hex.x, hex.y);
     }
@@ -705,8 +706,11 @@ public class LocationStream : MonoBehaviour, ICellGround
         }
         _chunks[new Vector2Int(sx, sz)] = new Chunk { go = go, sx = sx, sz = sz };
         StampRoad(sx, sz, go.transform);
-        float ms = (Time.realtimeSinceStartup - t0) * 1000f;
-        Debug.Log($"[AF.Load] LocationStream.BuildChunk {sx},{sz} {ms:0.0}ms chunks={_chunks.Count}");
+        if (verboseLogs)
+        {
+            float ms = (Time.realtimeSinceStartup - t0) * 1000f;
+            Debug.Log($"[AF.Load] LocationStream.BuildChunk {sx},{sz} {ms:0.0}ms chunks={_chunks.Count}");
+        }
     }
 
     void StampRoad(int sx, int sz, Transform parent)
@@ -841,7 +845,11 @@ public class LocationStream : MonoBehaviour, ICellGround
             _treeChunks.Remove(key);
         }
         if (chunkBuilder != null) chunkBuilder.ReleaseStreamChunk(chunk.go);
-        else if (chunk.go != null) Destroy(chunk.go);
+        else if (chunk.go != null)
+        {
+            ChunkedTerrainBuilder.DestroyRuntimeMeshes(chunk.go);
+            Destroy(chunk.go);
+        }
         _chunks.Remove(key);
     }
 
@@ -915,7 +923,7 @@ public class LocationStream : MonoBehaviour, ICellGround
 
     int SeedFor(int q, int r)
     {
-        unchecked { return seed ^ (q * 73856093) ^ (r * 19349663); }
+        return RegionLayout.HexSeed(seed, q, r);
     }
 
     static long HexKey(int q, int r)
@@ -1006,6 +1014,11 @@ public class LocationStream : MonoBehaviour, ICellGround
         DrawSiteLabel(RegionLayout.CenterSmall(RegionLayout.Village.x, RegionLayout.Village.y), "деревня", nameStyle);
         DrawSiteLabel(RegionLayout.CenterSmall(RegionLayout.Temple.x, RegionLayout.Temple.y), "храм", nameStyle);
         DrawSiteLabel(RegionLayout.CenterSmall(RegionLayout.Howling.x, RegionLayout.Howling.y), "Воющая пуща", nameStyle);
+        if (RegionLayout.Seed != 0)
+        {
+            DrawSiteLabel(RegionLayout.BansheeHex, "баньши", nameStyle);
+            DrawHexBounds(RegionLayout.BansheeHex.x, RegionLayout.BansheeHex.y, new Color(0.65f, 0.35f, 0.95f, 0.85f));
+        }
     }
 
     void DrawSiteLabel(Vector2Int hex, string title, GUIStyle style)
@@ -1032,7 +1045,15 @@ public class LocationStream : MonoBehaviour, ICellGround
         }
     }
 
-    void OnDestroy() => ClearChunks();
+    void OnDestroy()
+    {
+        ClearChunks();
+        if (_roadMat != null)
+        {
+            Destroy(_roadMat);
+            _roadMat = null;
+        }
+    }
 
     void OnDrawGizmosSelected()
     {

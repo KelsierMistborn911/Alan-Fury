@@ -226,11 +226,12 @@ public class WerewolfHowl : MonoBehaviour
             if (_cdByType[i] > 0f) _cdByType[i] -= dt;
     }
 
+    private static readonly int TypeCount = System.Enum.GetValues(typeof(Type)).Length;
+
     void EnsureCdArray()
     {
-        int n = System.Enum.GetValues(typeof(Type)).Length;
-        if (_cdByType == null || _cdByType.Length != n)
-            _cdByType = new float[n];
+        if (_cdByType == null || _cdByType.Length != TypeCount)
+            _cdByType = new float[TypeCount];
     }
 
     public void Hear(Type type, Vector3 at, WerewolfHowl source)
@@ -249,7 +250,8 @@ public class WerewolfHowl : MonoBehaviour
             return;
         }
 
-        if (type == Type.Contact || type == Type.Rally || type == Type.Lost || type == Type.BeaterPing)
+        // Rally на Rally не отвечаем — иначе бесконечное эхо по стае каждые howlCooldown сек.
+        if (type == Type.Contact || type == Type.Lost || type == Type.BeaterPing)
         {
             _answerType = Type.Rally;
             _answerPos = transform.position;

@@ -844,6 +844,9 @@ MonoBehaviour:
     itemData: {fileID: 0}
     itemCount: 1
     pickupRadius: 1
+    weight: 1
+    targetHeight: 0
+    bushLike: 0
     mesh: {fileID: 0}
     noiseOffset: {x: 0, y: 0}
   - name: Grass 1
@@ -863,6 +866,9 @@ MonoBehaviour:
     itemData: {fileID: 0}
     itemCount: 1
     pickupRadius: 1
+    weight: 1
+    targetHeight: 0
+    bushLike: 0
     mesh: {fileID: 0}
     noiseOffset: {x: 0, y: 0}
   - name: Grass 1
@@ -882,6 +888,9 @@ MonoBehaviour:
     itemData: {fileID: 0}
     itemCount: 1
     pickupRadius: 1
+    weight: 1
+    targetHeight: 0
+    bushLike: 0
     mesh: {fileID: 0}
     noiseOffset: {x: 0, y: 0}
   waterLevel: 0.5
@@ -891,6 +900,45 @@ MonoBehaviour:
   drawRadius: 50
   randomSeed: 1
   seed: 42
+  streaming: 0
+  streamDensity: 0.2
+  streamMaxPerCell: 2
+  secondPlantChance: 0.2
+  streamSeed: 1337
+  requireGrassZone: 1
+  avoidTrees: 1
+  treeGapCells: 1
+  skipCover: 1
+  skipRoadsAndVerge: 1
+  streamRaycastHeight: 1
+  useCameraRotation: 1
+  streamSpriteEuler: {x: 45, y: 45, z: 0}
+  randomMirror: 1
+  streamHeightOffset: 0.02
+  streamDrawRadius: 56
+  streamUnloadExtra: 25
+  sectorsPerFrame: 1
+  bakeBudgetMs: 2
+  streamCheckEveryNFrames: 20
+  logBake: 0
+  bushClusters: 1
+  bushScaleMul: 1.45
+  bushClusterSpacing: 5
+  bushClusterChance: 0.6
+  bushNoiseScale: 0.06
+  bushNoiseThreshold: 0.4
+  bushMinPerCluster: 3
+  bushMaxPerCluster: 7
+  bushClusterRadius: 4.5
+  bushMinSpacing: 2.2
+  bushTreeGapCells: 1
+  bushSway: 1
+  bushTint: {r: 0.95, g: 1.12, b: 0.95, a: 1}
+  bushBrightness: 1.15
+  bushWindStrength: 0.1
+  bushWindSpeed: 0.9
+  bushPushRadius: 1.8
+  bushPushStrength: 0.55
 --- !u!4 &866895053
 Transform:
   m_ObjectHideFlags: 0
@@ -1028,6 +1076,8 @@ MonoBehaviour:
   roadRoot: {fileID: 0}
   player: {fileID: 0}
   playOnStart: 1
+  avoidTrees: 1
+  treeSearchRadius: 8
 --- !u!114 &1222755970
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1127,7 +1177,7 @@ MonoBehaviour:
     maxCoverHeight: 5
   - name: "\u041A\u0443\u0441\u0442\u044B"
     kind: 2
-    enabled: 1
+    enabled: 0
     footprint: 1
     variants:
     - name: "\u041A\u0443\u0441\u0442"
@@ -1145,6 +1195,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 0
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     sightCover: 2
     maxCoverHeight: 1.2
@@ -1154,6 +1210,7 @@ MonoBehaviour:
   sectorSize: 16
   streamRadius: 50
   unloadExtra: 30
+  overridePlacement: 0
   grassUnderTreeMult: 0.28
   grassClusterNoiseScale: 0.09
   grassClusterOffset: {x: 41.2, y: 8.7}
@@ -1162,6 +1219,11 @@ MonoBehaviour:
   thicketBushes: 0.5
   thicketPlants: 0.15
   thicketGrass: 0.12
+  darkTrees: 0.45
+  darkSmall: 0.24
+  darkBushes: 0.4
+  darkPlants: 0.2
+  darkGrass: 0.34
   forestTrees: 0.55
   forestSmall: 0.2
   forestBushes: 0.3
@@ -1654,6 +1716,7 @@ MonoBehaviour:
   sectorSize: 10
   regionSize: 100
   blockMask: 1
+  difficultSpeedMult: 0.55
   drawGizmos: 1
   drawRoads: 1
   drawSectors: 0
@@ -1715,7 +1778,7 @@ MonoBehaviour:
     maxCoverHeight: 5
   - name: "\u041A\u0443\u0441\u0442\u044B"
     kind: 2
-    enabled: 1
+    enabled: 0
     footprint: 1
     variants:
     - name: "\u041A\u0443\u0441\u0442"
@@ -1733,6 +1796,12 @@ MonoBehaviour:
       overrideCover: 0
       sightCover: 0
       maxCoverHeight: 2.5
+      hasProtrudingRoots: 1
+      fullCoverRadiusCells: 0
+      highCoverRadiusCells: 1
+      highCoverHeight: 1.5
+      rootCoverRadiusCells: 2
+      rootCoverHeight: 1
       resolvedMesh: {fileID: 0}
     sightCover: 2
     maxCoverHeight: 1.2
@@ -1745,6 +1814,14 @@ MonoBehaviour:
   grassUnderTreeMult: 0.28
   grassClusterNoiseScale: 0.09
   grassClusterOffset: {x: 41.2, y: 8.7}
+  darkClusterCell: 16
+  darkCorridorHalf: 1.6
+  darkClusterBoost: 1.6
+  darkCorridorMult: 0
+  darkCorridorBushMult: 0.25
+  rootMoveCost: 2.75
+  rootMoveRadiusCells: 2
+  bushMoveCost: 2.2
   allVariants: []
   variantLayer: []
 --- !u!114 &1950520787
@@ -1792,6 +1869,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   player: {fileID: 0}
+  snapPlayerToHexOnAcquire: 1
   seed: 42
   tileSize: 4
   hexSize: 100
@@ -1874,6 +1952,8 @@ MonoBehaviour:
   occupationInterval: 4
   presenceRadius: 100
   presenceInterval: 6
+  virtualAdvanceInterval: 2
+  virtualHexHopChance: 0.5
   player: {fileID: 0}
   pathfinder: {fileID: 1950520783}
   wolfPrefab: {fileID: 4950279192017619235, guid: 7b2931f4ea9cc004886b33bd49d434ad,
@@ -1891,19 +1971,29 @@ MonoBehaviour:
   howlDelay: 2
   alphaTransform: {fileID: 0}
   spawnArcHalfAngle: 40
-  maxAttackers: 3
+  avoidTreesOnSpawn: 1
+  treeSearchRadius: 6
+  maxAttackersPerTarget: 3
+  useOrbitSlot: 0
   slotCheckInterval: 6
   attackMinHealth: 0.4
   attackMaxFear: 0.5
   slotStealMargin: 2
   slotLockTime: 3
   orbitRoleDuration: 8
+  targetCheckInterval: 0.5
+  targetForgetTime: 5
+  circleBeforeAttack: 60
+  ringFormedMinWolves: 3
+  ringFormedSlack: 6
+  contactResetTime: 5
   frontShare: 0.6
   frontArcHalfAngle: 60
   regroupInterval: 6
   regroupJitter: 3
   logSlots: 1
   frontTokenHold: 3
+  frontTokenMaxExtend: 2.5
   packJumpInterval: 1.2
   maxPackFear: 500
   panicFearTiers: 2
@@ -1911,6 +2001,18 @@ MonoBehaviour:
   packFearDecayPerSecond: 8
   packRecoverFearPercent: 0.35
   packScatterMinDuration: 4
+  territoryRules: 1
+  territoryRings: 1
+  alphaDecideDelay: 2
+  gatherRadius: 60
+  driveMinWolves: 3
+  gatherSeconds: 8
+  letGoFearPercent: 0.6
+  letGoMinWolves: 2
+  letGoSeconds: 40
+  verdictForgetSeconds: 20
+  drivePressDistance: 4
+  fightWhenPlayerAtDen: 1
   woundAggroRadius: 8
   woundAggroPerDamage: 1
 --- !u!4 &1984545283
@@ -1966,6 +2068,7 @@ MonoBehaviour:
   nearMin: 14
   nearMax: 48
   seed: 0
+  restingCount: 0
 --- !u!114 &1984545286
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2214,16 +2317,20 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 7f129c21ec7793d46af8b4745c05bdbc, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  skamiusPrefab: {fileID: 6846430933918887357, guid: 68c2a660eab6427ab01e52073d2cf72e, type: 3}
+  skamiusPrefab: {fileID: 6846430933918887357, guid: 68c2a660eab6427ab01e52073d2cf72e,
+    type: 3}
   spawnDelay: 1
   spawnDistance: 4
   spawnAngleOffset: 135
   spawnOnlyOnce: 1
-  findTimeout: 10
+  akerPollInterval: 0.5
+  groundWaitTimeout: 5
   groundRayUp: 20
   groundRayDown: 60
   maxGroundDeltaY: 6
   groundClearance: 0.2
+  avoidTrees: 1
+  treeSearchRadius: 6
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

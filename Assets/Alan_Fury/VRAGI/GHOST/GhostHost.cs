@@ -59,6 +59,21 @@ public class GhostHost : MonoBehaviour
     [Tooltip("Сколько разведчик висит на точке перед возвратом (сек).")]
     public float scoutHold = 1.2f;
 
+    [Header("Бой")]
+    public float preferRange = 11f;
+    public float spitRange = 14.5f;
+    public float acidRange = 3.4f;
+    public float spitDamage = 5f;
+    public float spitCooldown = 2.6f;
+    public float acidDamage = 7f;
+    public float acidCooldown = 3.8f;
+    public float escortAttackInterval = 3.4f;
+    public float explodeDamage = 9f;
+    public float explodeRadius = 2.4f;
+    public float explodeInterval = 8f;
+    public float fleeDistance = 24f;
+    public bool inCombat;
+
     [Header("Аниматор модели")]
     public Animator animator;
     [Tooltip("Имя float-скорости, если в контроллере есть. Пусто — не пишем.")]
@@ -82,6 +97,14 @@ public class GhostHost : MonoBehaviour
     private int _wpIndex;
     private GhostStats _stats;
     private NpcPerception _vision;
+    private LocationStream _stream;
+    private float _nextSpit;
+    private float _nextAcid;
+    private float _nextEscortAttack;
+    private float _nextExplode;
+    private Transform _target;
+    private bool _fleeing;
+    private bool _phase2Spawned;
 
     void Awake()
     {
@@ -96,6 +119,7 @@ public class GhostHost : MonoBehaviour
         if (_heading.sqrMagnitude < 0.01f) _heading = Vector3.forward;
         _heading.Normalize();
         _scoutIn = scoutInterval * 0.4f;
+        if (_stats != null) _stats.OnDeath += OnHostDeath;
     }
 
     void Start()
@@ -123,6 +147,7 @@ public class GhostHost : MonoBehaviour
         TickCrawl(dt);
         TickOrbit(dt);
         TickScouts(dt);
+        TickCombat(dt);
         WriteAnimator();
     }
 
@@ -218,6 +243,7 @@ public class GhostHost : MonoBehaviour
         _scoutIn -= dt;
         if (_scoutIn > 0f) return;
         _scoutIn = scoutInterval;
+        if (inCombat) return;
 
         int free = -1;
         for (int i = 0; i < scouts.Length; i++)
@@ -232,6 +258,232 @@ public class GhostHost : MonoBehaviour
         scouts[free].MoveTo(ahead);
         _scouting[free] = true;
         _scoutHoldLeft[free] = scoutHold;
+    }
+
+    void TickCombat(float dt)
+    {
+        if (_stats == null || !_stats.IsAlive) return;
+
+        ResolveTarget();
+        int living = CountLivingEscorts();
+
+        if (_target == null)
+        {
+            if (inCombat && living == 0) StartFlee();
+            return;
+        }
+
+        if (!_fleeing && living == 0 && inCombat)
+        {
+            StartFlee();
+            return;
+        }
+
+        if (_fleeing)
+        {
+            KeepFleeing();
+            return;
+        }
+
+        inCombat = true;
+        SetEscortsCombat(true);
+
+        float dist = FlatDist(transform.position, _target.position);
+        KeepDistance(dist);
+
+        if (dist <= acidRange && Time.time >= _nextAcid)
+        {
+            _nextAcid = Time.time + acidCooldown;
+            var dmg = _target.GetComponentInParent<IDamageable>();
+            if (dmg != null) dmg.TakeDamage(acidDamage, transform.position);
+        }
+        else if (dist <= spitRange && Time.time >= _nextSpit)
+        {
+            _nextSpit = Time.time + spitCooldown;
+            Vector3 origin = transform.position + Vector3.up * 1.1f;
+            Vector3 dir = _target.position + Vector3.up * 1.1f - origin;
+            if (dir.sqrMagnitude > 0.01f)
+                GhostSpit.Fire(origin, dir, 12f, spitDamage, 2.8f, transform,
+                               0.5f, 2.2f, 1.6f, 2.6f);
+        }
+
+        if (Time.time >= _nextEscortAttack)
+        {
+            _nextEscortAttack = Time.time + escortAttackInterval;
+            OrderEscortAttack();
+        }
+
+        if (dist <= acidRange + 1.2f && Time.time >= _nextExplode)
+        {
+            _nextExplode = Time.time + explodeInterval;
+            OrderExplodeOne();
+        }
+    }
+
+    void ResolveTarget()
+    {
+        if (_stats != null && Time.time - _stats.LastHitTime < 4f && _target == null)
+        {
+            if (_vision != null && _vision.player != null) _target = _vision.player;
+        }
+        if (_vision != null && _vision.SeesPlayer && _vision.Seen != null)
+        {
+            _target = _vision.Seen;
+            _fleeing = false;
+            return;
+        }
+        if (_target != null)
+        {
+            float d = FlatDist(transform.position, _target.position);
+            if (d > spitRange + 8f) _target = null;
+        }
+    }
+
+    void KeepDistance(float dist)
+    {
+        if (dist < preferRange - 1.6f)
+        {
+            Vector3 away = transform.position - _target.position;
+            away.y = 0f;
+            if (away.sqrMagnitude < 0.01f) away = -_heading;
+            Vector3 goal = transform.position + away.normalized * 6f;
+            _path.Clear();
+            _path.Add(goal);
+            _pathIndex = 0;
+        }
+        else if (dist > spitRange - 1f)
+        {
+            Vector3 toward = _target.position - transform.position;
+            toward.y = 0f;
+            if (toward.sqrMagnitude > 0.01f)
+            {
+                Vector3 goal = transform.position + toward.normalized * 5f;
+                _path.Clear();
+                _path.Add(goal);
+                _pathIndex = 0;
+            }
+        }
+    }
+
+    void StartFlee()
+    {
+        _fleeing = true;
+        inCombat = false;
+        SetEscortsCombat(false);
+        if (scouts != null)
+        {
+            for (int i = 0; i < scouts.Length; i++)
+            {
+                if (scouts[i] != null) scouts[i].ClearAttack();
+                _scouting[i] = false;
+            }
+        }
+        Vector3 away = _target != null
+            ? transform.position - _target.position
+            : -_heading;
+        away.y = 0f;
+        if (away.sqrMagnitude < 0.01f) away = Vector3.forward;
+        Vector3 goal = transform.position + away.normalized * fleeDistance;
+        _path.Clear();
+        _path.Add(goal);
+        _pathIndex = 0;
+    }
+
+    void KeepFleeing()
+    {
+        if (_path.Count == 0 || _pathIndex >= _path.Count - 1)
+        {
+            if (_target == null) _fleeing = false;
+        }
+    }
+
+    void SetEscortsCombat(bool value)
+    {
+        if (scouts == null) return;
+        for (int i = 0; i < scouts.Length; i++)
+            if (scouts[i] != null) scouts[i].SetInCombat(value);
+    }
+
+    int CountLivingEscorts()
+    {
+        if (scouts == null) return 0;
+        int n = 0;
+        for (int i = 0; i < scouts.Length; i++)
+        {
+            if (scouts[i] == null) continue;
+            var st = scouts[i].GetComponent<GhostStats>();
+            if (st == null || st.IsAlive) n++;
+        }
+        return n;
+    }
+
+    void OrderEscortAttack()
+    {
+        if (scouts == null || _target == null) return;
+        for (int i = 0; i < scouts.Length; i++)
+        {
+            GhostFlyer f = scouts[i];
+            if (f == null) continue;
+            var st = f.GetComponent<GhostStats>();
+            if (st != null && !st.IsAlive) continue;
+            if (_scouting[i]) continue;
+            f.OrderFlyThrough(_target);
+            _scouting[i] = true;
+            _scoutHoldLeft[i] = 0.4f;
+            return;
+        }
+    }
+
+    void OrderExplodeOne()
+    {
+        if (scouts == null) return;
+        for (int i = 0; i < scouts.Length; i++)
+        {
+            GhostFlyer f = scouts[i];
+            if (f == null) continue;
+            var st = f.GetComponent<GhostStats>();
+            if (st != null && !st.IsAlive) continue;
+            f.Explode(explodeDamage, explodeRadius);
+            return;
+        }
+    }
+
+    void OnHostDeath()
+    {
+        if (_phase2Spawned) return;
+        _phase2Spawned = true;
+        SpawnPhase2();
+    }
+
+    void SpawnPhase2()
+    {
+        Vector3 pos = transform.position + Vector3.up * 2.2f;
+        GameObject go = escortPrefab != null
+            ? Instantiate(escortPrefab, pos, Quaternion.identity)
+            : new GameObject("GhostPhase2");
+        go.name = "GhostPhase2";
+        go.transform.position = pos;
+        go.transform.localScale = Vector3.one * 1.7f;
+
+        var flyer = go.GetComponent<GhostFlyer>();
+        if (flyer == null) flyer = go.AddComponent<GhostFlyer>();
+        var stats = go.GetComponent<GhostStats>();
+        if (stats == null) stats = go.AddComponent<GhostStats>();
+        stats.maxHealth = 30f;
+
+        flyer.barrage = true;
+        flyer.barrageInterval = 0.38f;
+        flyer.barrageDamage = 4.2f;
+        flyer.hoverHeight = 3.4f;
+        flyer.SetInCombat(true);
+        if (_target != null) flyer.SetBarrageTarget(_target);
+        else if (_vision != null && _vision.player != null) flyer.SetBarrageTarget(_vision.player);
+    }
+
+    static float FlatDist(Vector3 a, Vector3 b)
+    {
+        a.y = 0f; b.y = 0f;
+        return Vector3.Distance(a, b);
     }
 
     public Vector3 LookaheadPoint(float meters)
@@ -406,6 +658,8 @@ public class GhostHost : MonoBehaviour
     {
         if (heightSource != null && heightSource.isGenerated)
             return heightSource.GetHeightAtWorldPos(world, _tileSize, _mapOrigin);
+        if (_stream != null)
+            return _stream.HeightAtWorld(world.x, world.z);
         if (Physics.Raycast(world + Vector3.up * 40f, Vector3.down, out RaycastHit hit, 80f, ~0, QueryTriggerInteraction.Ignore))
             return hit.point.y;
         return world.y;
@@ -419,6 +673,7 @@ public class GhostHost : MonoBehaviour
         if (chunkedBuilder == null && heightSource != null) chunkedBuilder = heightSource.chunkedBuilder;
         if (chunkedBuilder == null) chunkedBuilder = FindObjectOfType<ChunkedTerrainBuilder>();
         if (boundary == null) boundary = FindObjectOfType<MapBoundary>();
+        if (_stream == null) _stream = FindObjectOfType<LocationStream>();
         _tileSize = chunkedBuilder != null ? chunkedBuilder.tileSize : 4f;
         if (heightSource != null)
         {

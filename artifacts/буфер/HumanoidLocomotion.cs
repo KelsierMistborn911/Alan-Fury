@@ -1,4 +1,5 @@
-﻿using UnityEngine;
+using System.Collections.Generic;
+using UnityEngine;
 
 [System.Serializable]
 public struct GaitConfig
@@ -315,6 +316,38 @@ public class HumanoidLocomotion : MonoBehaviour
         IsClung = false;
     }
 
+    // ==================== Внешнее складывающееся замедление (пни и др.) ====================
+
+    private readonly Dictionary<int, float> _externalSlows = new Dictionary<int, float>(4);
+    public float ExternalSlowMultiplier { get; private set; } = 1f;
+
+    public void SetExternalSlow(int sourceId, float multiplier)
+    {
+        _externalSlows[sourceId] = Mathf.Clamp(multiplier, 0.2f, 1f);
+        RecomputeExternalSlow();
+    }
+
+    public void ClearExternalSlow(int sourceId)
+    {
+        if (_externalSlows.Remove(sourceId))
+            RecomputeExternalSlow();
+    }
+
+    public void ClearAllExternalSlows()
+    {
+        if (_externalSlows.Count == 0) return;
+        _externalSlows.Clear();
+        ExternalSlowMultiplier = 1f;
+    }
+
+    void RecomputeExternalSlow()
+    {
+        float m = 1f;
+        foreach (var kv in _externalSlows)
+            m *= kv.Value;
+        ExternalSlowMultiplier = Mathf.Clamp(m, 0.2f, 1f);
+    }
+
     public void EnterWeaponStuck(float duration, Vector3 embedDir,
         float speedMult = 0.45f, float forwardExtraMult = 0.25f, float pullFreeTime = 0.22f,
         Transform embedTarget = null, float embedPull = 0f)
@@ -610,11 +643,13 @@ public class HumanoidLocomotion : MonoBehaviour
 
     void OnDestroy()
     {
+        ClearAllExternalSlows();
         if (Resources != null) Resources.onDeath -= HandleDeath;
     }
 
     void HandleDeath()
     {
+        ClearAllExternalSlows();
         IsDead = true;
         _isDodging = false;
         _isRolling = false;
@@ -1315,6 +1350,8 @@ public class HumanoidLocomotion : MonoBehaviour
                 speedMult *= walkStartSpeedFactor;
             if (IsClung)
                 speedMult *= _clingSpeedMult;
+            if (ExternalSlowMultiplier < 0.999f)
+                speedMult *= ExternalSlowMultiplier;
 
             if (_stuckTimer > 0f)
             {
@@ -1350,7 +1387,7 @@ public class HumanoidLocomotion : MonoBehaviour
             if (ultActive)
                 targetSpeed *= ultSpeedMult;
             if (_combatStepLock && _stepTravel > 0.05f && _stepDur > 0.05f)
-                targetSpeed = (_stepTravel / _stepDur) * pulse;
+                targetSpeed = (_stepTravel / _stepDur) * pulse * ExternalSlowMultiplier;
             Vector3 targetVelocity = moveDir * targetSpeed;
 
             Vector3 along = moveDir * Vector3.Dot(_velocity, moveDir);

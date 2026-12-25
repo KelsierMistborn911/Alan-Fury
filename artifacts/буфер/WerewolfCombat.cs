@@ -213,7 +213,16 @@ public class WerewolfCombat : MonoBehaviour
             Peel(clingPeelStamina);
         if (IsClinging) return;
         if (_kind == AttackKind.Jump && locomotion != null && locomotion.IsLeaping)
+        {
+            // Прервали в воздухе: после приземления не цепляемся в хватку.
+            _jumpAirborne = false;
+            if (melee != null) melee.Stop();
+            if (hitbox != null) hitbox.Deactivate();
+            _phase = Phase.Recover;
+            _phaseTimer = 0.16f;
+            _combo = 0;
             return;
+        }
         if (_phase == Phase.Idle) return;
         if (melee != null) melee.Stop();
         if (hitbox != null) hitbox.Deactivate();
@@ -313,7 +322,8 @@ public class WerewolfCombat : MonoBehaviour
                 return;
 
             case Phase.Windup:
-                if (perception.HasPlayer) locomotion.FaceTowards(perception.PlayerPos, dt);
+                if (perception != null && perception.HasPlayer && locomotion != null)
+                    locomotion.FaceTowards(perception.PlayerPos, dt);
                 _phaseTimer -= dt;
                 if (_phaseTimer <= 0f) EnterActive();
                 break;
@@ -399,8 +409,8 @@ public class WerewolfCombat : MonoBehaviour
             else if (hitbox != null) hitbox.Deactivate();
             if (perception != null && perception.HasPlayer && locomotion != null && locomotion.IsGrounded)
                 locomotion.Leap(perception.PlayerPos, jumpArc);
-            else
-                TryLatch();
+            else if (!TryLatch())
+                FireHitbox(_def);
         }
         else
         {
@@ -435,6 +445,7 @@ public class WerewolfCombat : MonoBehaviour
         {
             _jumpAirborne = false;
             if (TryLatch()) return;
+            FireHitbox(_def);
             _phaseTimer = _def.active;
         }
 
@@ -460,6 +471,23 @@ public class WerewolfCombat : MonoBehaviour
     bool TryLatch()
     {
         if (perception == null || !perception.HasPlayer) return false;
+        Transform victim = perception.player;
+        if (victim == null || !victim.gameObject.activeInHierarchy) return false;
+
+        // Проверка дистанции: хватка только при реальном контакте на приземлении, не с 6–8 м.
+        float latchReach = Mathf.Max(jump.range + jump.radius, clingHoldDistance + 1.2f);
+        Vector3 delta = victim.position - transform.position;
+        float flatDist = new Vector2(delta.x, delta.z).magnitude;
+        if (flatDist > latchReach || Mathf.Abs(delta.y) > jump.height + 0.75f)
+            return false;
+
+        var dmg = victim.GetComponent<IDamageable>();
+        if (dmg != null && !dmg.IsAlive) return false;
+
+        // Защита от нескольких волков в хватке на одной цели (второй не сбивает партнёра первого).
+        var existing = FindClingingTo(victim);
+        if (existing != null && existing != this) return false;
+
         if (perception.PlayerIsDodging) return false;
         if (perception.PlayerIsBlocking && perception.AngleFromPlayerGaze < 100f)
         {
@@ -468,7 +496,20 @@ public class WerewolfCombat : MonoBehaviour
             return false;
         }
 
-        BeginCling(perception.player);
+        // Урон приземления прыжка (1 раз при удачном захвате, без двойного удара через хитбокс).
+        if (dmg != null && jump.damage > 0f)
+        {
+            HitInfo info = HitInfo.Basic(jump.damage, transform.position);
+            info.band = CombatRange.Close;
+            info.stagger = jump.stagger;
+            info.kind = DamageKind.Blunt;
+            info.hitDirection = Flat(victim.position - transform.position);
+            dmg.TakeHit(info);
+            dmg.ApplyKnockback(info.hitDirection * info.KnockbackImpulse);
+            OnHitLanded?.Invoke();
+        }
+
+        BeginCling(victim);
         return true;
     }
 
@@ -479,7 +520,7 @@ public class WerewolfCombat : MonoBehaviour
         _clingVictim = victim;
         _clingDamageable = victim.GetComponent<IDamageable>();
         _clingLoco = victim.GetComponent<HumanoidLocomotion>();
-        _nextGnawTime = Time.time + clingGnawInterval * 0.35f;
+        _nextGnawTime = Time.time + clingGnawInterval;
         _phase = Phase.Idle;
         if (melee != null) melee.Stop();
         if (hitbox != null) hitbox.Deactivate();

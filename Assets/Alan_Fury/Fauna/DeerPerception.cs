@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Восприятие угроз оленем: игрок + волки.
+/// Восприятие угроз оленем: игрок + волки + внешние оповещения об охоте.
 /// Уровни: None → Caution → Flee.
 /// </summary>
 public class DeerPerception : MonoBehaviour
@@ -37,6 +37,10 @@ public class DeerPerception : MonoBehaviour
     float _senseTimer;
     float _wolfRefreshTimer;
 
+    ThreatLevel _extLevel = ThreatLevel.None;
+    Vector3 _extPos;
+    float _extExpireTime = -1f;
+
     void Update()
     {
         float dt = Time.deltaTime;
@@ -50,6 +54,24 @@ public class DeerPerception : MonoBehaviour
         if (_senseTimer > 0f) return;
         _senseTimer = senseInterval;
         Sense();
+    }
+
+    /// <summary>Внешнее оповещение от менеджера стада / stub-охоты волков.</summary>
+    public void NotifyExternalThreat(Vector3 pos, ThreatLevel level, float duration = 3.5f)
+    {
+        if (level == ThreatLevel.None) return;
+        float until = Time.time + Mathf.Max(0.5f, duration);
+        if ((int)level >= (int)_extLevel || Time.time >= _extExpireTime)
+        {
+            _extLevel = level;
+            _extPos = pos;
+            _extExpireTime = until;
+        }
+        if ((int)level > (int)Level)
+        {
+            Level = level;
+            ThreatPos = pos;
+        }
     }
 
     public void EnsurePlayer()
@@ -115,6 +137,14 @@ public class DeerPerception : MonoBehaviour
         ThreatLevel best = ThreatLevel.None;
         Vector3 bestPos = transform.position;
         float bestUrgency = -1f;
+
+        if (_extLevel != ThreatLevel.None)
+        {
+            if (Time.time < _extExpireTime)
+                Consider(_extLevel, _extPos, 500f, ref best, ref bestPos, ref bestUrgency);
+            else
+                _extLevel = ThreatLevel.None;
+        }
 
         if (player != null)
         {

@@ -275,13 +275,24 @@ public class TrackPoint
 
     /// <summary>
     /// Возраст по реальному времени с момента появления.
-    /// Пороги считаются от lifetime цепочки (TrackRegistry.DefaultPointLifetime),
-    /// т.к. точки живут ~2 минуты.
+    /// Пороги считаются от lifetime цепочки (TrackRegistry.DefaultPointLifetime).
+    /// Если следы живут до конца сессии (lifetime ≤0) — пороги по реальному времени: 30 с / 2 мин / 10 мин.
     /// </summary>
     static string AgeHint(float ageSec, float quality)
     {
-        float life = Mathf.Max(1f, TrackRegistry.DefaultPointLifetime);
-        float frac = ageSec / life;
+        float frac;
+        if (TrackRegistry.DefaultPointLifetime <= 0f)
+        {
+            // Без истечения: абсолютные пороги
+            if (ageSec < 30f) frac = 0f;
+            else if (ageSec < 120f) frac = 0.3f;
+            else if (ageSec < 600f) frac = 0.6f;
+            else frac = 1f;
+        }
+        else
+        {
+            frac = ageSec / TrackRegistry.DefaultPointLifetime;
+        }
 
         string word;
         if (frac < 0.2f) word = "Совсем свежий";

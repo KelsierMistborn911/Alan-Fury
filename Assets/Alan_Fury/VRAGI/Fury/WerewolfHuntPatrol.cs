@@ -100,13 +100,15 @@ public class WerewolfHuntPatrol : MonoBehaviour
     void Update()
     {
         if (WolfDuty.BlocksMove(this)) return;
+        // Живой патруль/охотник ведёт WolfDuty — здесь только взгляд, остановки и броски, без MoveTo.
+        bool yieldMove = WolfDuty.DrivesMove(this);
         float dt = Time.deltaTime;
         TrySpread();
         IWerewolfRoute r = Route;
         if (r == null || !r.HasPoints)
         {
             Vector3 scatter = ScatterGoal();
-            Follow(scatter, walkSpeed, dt);
+            if (!yieldMove) Follow(scatter, walkSpeed, dt);
             SweepLook(scatter - transform.position, lookWeaveAngle, dt);
             return;
         }
@@ -137,7 +139,7 @@ public class WerewolfHuntPatrol : MonoBehaviour
         }
 
         Vector3 goal = r.CurrentPoint;
-        bool arrived = Follow(goal, walkSpeed, dt);
+        bool arrived = yieldMove ? false : Follow(goal, walkSpeed, dt);
         Vector3 look = r.LookHint(transform.position);
         Vector3 along = look - transform.position; along.y = 0f;
         if (along.sqrMagnitude < 0.01f) along = transform.forward;

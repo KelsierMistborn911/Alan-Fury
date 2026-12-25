@@ -586,7 +586,7 @@ MonoBehaviour:
   wanderRadius: 40
   wanderMin: 14
   waypoints: []
-  escortPrefab: {fileID: 0}
+  escortPrefab: {fileID: 2808949202331699057, guid: f73137c1063a41b48a0e050e45d27d0d, type: 3}
   escortCount: 5
   escortScale: 0.45
   scouts:

@@ -22,8 +22,10 @@ public class DeerLocomotion : MonoBehaviour
     public float gravity = -20f;
 
     [Header("Земля")]
+    [Tooltip("Источник высот (тропы / LocationStream / HeightMap). Назначается менеджером.")]
+    public DeerTrailNetwork trails;
     public LayerMask groundLayers = ~0;
-    public float groundProbeHeight = 40f;
+    public float groundProbeHeight = 12f;
 
     [Header("Аниматор")]
     [Tooltip("Пусто — GetComponentInChildren.")]
@@ -36,9 +38,10 @@ public class DeerLocomotion : MonoBehaviour
     float _currentSpeed;
     bool _moving;
     readonly HashSet<string> _animParams = new HashSet<string>();
+    readonly RaycastHit[] _hitBuf = new RaycastHit[8];
 
     public float CurrentSpeed => _currentSpeed;
-    public bool IsGrounded => _cc != null && _cc.isGrounded;
+    public bool IsGrounded => _cc != null && _cc.enabled && _cc.isGrounded;
 
     void Awake()
     {
@@ -65,7 +68,7 @@ public class DeerLocomotion : MonoBehaviour
     /// <summary>Идти к цели с заданной скоростью. true = прибыли.</summary>
     public bool MoveTo(Vector3 target, float speed, float dt)
     {
-        if (_cc == null) return false;
+        if (_cc == null || !_cc.enabled) return false;
         if (dt <= 0f) dt = Time.deltaTime;
 
         Vector3 pos = transform.position;
@@ -74,8 +77,7 @@ public class DeerLocomotion : MonoBehaviour
         float dist = flat.magnitude;
         if (dist <= arriveThreshold)
         {
-            Stop();
-            ApplyGravity(dt);
+            Stop(dt);
             return true;
         }
 
@@ -112,33 +114,66 @@ public class DeerLocomotion : MonoBehaviour
 
     public void Stop()
     {
+        Stop(Time.deltaTime);
+    }
+
+    public void Stop(float dt)
+    {
         _currentSpeed = 0f;
         _moving = false;
+        if (_cc != null && _cc.enabled)
+        {
+            if (dt <= 0f) dt = Time.deltaTime;
+            ApplyGravity(dt);
+            _cc.Move(new Vector3(0f, _verticalVel * dt, 0f));
+            SnapToGroundSoft();
+        }
         PushAnimator();
     }
 
     void ApplyGravity(float dt)
     {
-        if (_cc == null) return;
+        if (_cc == null || !_cc.enabled) return;
         if (_cc.isGrounded && _verticalVel < 0f) _verticalVel = -2f;
         else _verticalVel += gravity * dt;
     }
 
     void SnapToGroundSoft()
     {
-        // Лёгкая подстройка Y через raycast, если CC не grounded после Move.
-        if (_cc != null && _cc.isGrounded) return;
-        Vector3 origin = transform.position + Vector3.up * groundProbeHeight;
-        if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, groundProbeHeight * 2f, groundLayers,
-                QueryTriggerInteraction.Ignore))
+        if (_cc == null || !_cc.enabled) return;
+        if (_cc.isGrounded) return;
+
+        // 1) Приоритет — аналитическая высота мира (LocationStream / HeightMap), без raycast по себе/кронам.
+        if (trails != null)
         {
-            Vector3 p = transform.position;
-            float targetY = hit.point.y;
-            if (Mathf.Abs(p.y - targetY) < 2.5f)
+            float targetY = trails.SampleY(transform.position);
+            float diff = targetY - transform.position.y;
+            if (Mathf.Abs(diff) > 0.02f && Mathf.Abs(diff) < 4f)
             {
-                p.y = Mathf.Lerp(p.y, targetY, 0.35f);
-                transform.position = p;
+                _cc.Move(new Vector3(0f, diff * 0.35f, 0f));
+                return;
             }
+        }
+
+        // 2) Fallback: RaycastNonAlloc с игнорированием собственного CharacterController и дочерних коллайдеров.
+        Vector3 origin = transform.position + Vector3.up * groundProbeHeight;
+        int hits = Physics.RaycastNonAlloc(origin, Vector3.down, _hitBuf, groundProbeHeight * 2f,
+            groundLayers, QueryTriggerInteraction.Ignore);
+        float bestY = float.NegativeInfinity;
+        float myY = transform.position.y;
+        for (int i = 0; i < hits; i++)
+        {
+            Collider col = _hitBuf[i].collider;
+            if (col == null) continue;
+            if (col.transform == transform || col.transform.IsChildOf(transform)) continue;
+            float hy = _hitBuf[i].point.y;
+            if (Mathf.Abs(myY - hy) < 2.5f && hy > bestY)
+                bestY = hy;
+        }
+        if (bestY > float.NegativeInfinity)
+        {
+            float dy = (bestY - myY) * 0.35f;
+            _cc.Move(new Vector3(0f, dy, 0f));
         }
     }
 

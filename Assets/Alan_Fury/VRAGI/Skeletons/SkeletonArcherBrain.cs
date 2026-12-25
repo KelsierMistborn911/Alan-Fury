@@ -181,11 +181,7 @@ public class SkeletonArcherBrain : MonoBehaviour
 
     void TickSlot()
     {
-        Vector3 dest = _slotPos;
-        if (pathfinder != null && pathfinder.IsReady)
-            dest = pathfinder.NearestWalkableWorld(_slotPos, out _);
-
-        float dist = FlatDist(transform.position, dest);
+        float dist = FlatDist(transform.position, _slotPos);
         InSlot = dist <= arriveDistance;
         if (InSlot)
         {
@@ -197,7 +193,7 @@ public class SkeletonArcherBrain : MonoBehaviour
             return;
         }
 
-        Vector3 dir = dest - transform.position;
+        Vector3 dir = _slotPos - transform.position;
         dir.y = 0f;
         if (dir.sqrMagnitude < 0.01f)
         {

@@ -99,6 +99,7 @@ public class WolfSummonPoint : MonoBehaviour
 
         if (Input.GetKeyDown(interactKey))
         {
+            if (TrackMark.HasPriorityInteract()) return; // сначала ближайший след
             if (WerewolfPackManager.Instance != null)
             {
                 WerewolfPackManager.Instance.SpawnPack();

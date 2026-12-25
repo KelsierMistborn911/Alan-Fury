@@ -60,6 +60,12 @@ public class TrackMark : MonoBehaviour
     private Transform _iconPin;
     private float _nextPlayerSearch;
 
+    // Приоритет [E]: раз в кадр выбирается одна ближайшая доступная метка.
+    private static int _priorityFrame = -1;
+    private static TrackMark _priorityMark;
+    private static Transform _priorityPlayer;
+    private static float _nextPriorityPlayerSearch;
+
     private sealed class SoftItem
     {
         public Renderer renderer;
@@ -435,12 +441,78 @@ public class TrackMark : MonoBehaviour
         }
     }
 
+    // ---------- приоритет клавиши взаимодействия ----------
+
+    /// <summary>Ближайшая к игроку метка, которую можно осмотреть сейчас (null — такой нет). Считается один раз за кадр.</summary>
+    public static TrackMark PriorityMark
+    {
+        get
+        {
+            RefreshPriority();
+            return _priorityMark;
+        }
+    }
+
+    /// <summary>Рядом с игроком есть метка следа, которую можно осмотреть — [E] принадлежит ей.</summary>
+    public static bool HasPriorityInteract()
+    {
+        RefreshPriority();
+        return _priorityMark != null;
+    }
+
+    /// <summary>То же, что <see cref="HasPriorityInteract"/>.</summary>
+    public static bool HasPriorityTrackInRange() => HasPriorityInteract();
+
+    static void RefreshPriority()
+    {
+        if (_priorityFrame == Time.frameCount) return;
+        _priorityFrame = Time.frameCount;
+        _priorityMark = null;
+
+        Transform player = ResolvePriorityPlayer();
+        if (player == null) return;
+
+        var all = TrackRegistry.All;
+        float bestD2 = float.PositiveInfinity;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var m = all[i];
+            if (m == null || !m.isActiveAndEnabled || m.point == null || !m.IsVisibleNow) continue;
+            Vector3 d = player.position - m.transform.position;
+            d.y = 0f;
+            float d2 = d.sqrMagnitude;
+            float r = Mathf.Max(0.1f, m.triggerRadius);
+            if (d2 > r * r || d2 >= bestD2) continue;
+            bestD2 = d2;
+            _priorityMark = m;
+        }
+    }
+
+    static Transform ResolvePriorityPlayer()
+    {
+        if (_priorityPlayer != null) return _priorityPlayer;
+        if (Time.time < _nextPriorityPlayerSearch) return null;
+        _nextPriorityPlayerSearch = Time.time + 0.5f;
+
+        var pm = FindObjectOfType<PlayerMovement3D>();
+        if (pm != null) { _priorityPlayer = pm.transform; return _priorityPlayer; }
+        var inv = FindObjectOfType<Inventory>();
+        if (inv != null) { _priorityPlayer = inv.transform; return _priorityPlayer; }
+        var tagged = GameObject.FindGameObjectWithTag("Player");
+        if (tagged != null) _priorityPlayer = tagged.transform;
+        return _priorityPlayer;
+    }
+
     void Update()
     {
         if (!_playerInRange || point == null || !IsVisibleNow) return;
 
         if (Input.GetKeyDown(interactKey))
         {
+            // Одно нажатие — только ближайшая метка
+            RefreshPriority();
+            if (_priorityMark != null && _priorityMark != this) return;
+
             // Расшифровка закодированной инфы точки в момент чтения (возраст — по spawnedAt)
             float quality = Mathf.Clamp01(point.strength * 0.65f + inspectSkillStub);
             _inspectText = point.BuildInspectText(quality);

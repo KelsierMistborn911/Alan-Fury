@@ -2,9 +2,10 @@ using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
-/// Отряд лучников при рыцаре (SkeletonBrain на том же объекте).
-/// Маршрут точками, не приклеен к рыцарю. Шеренга на врага. Залп по команде.
-/// Смерть рыцаря — Disband, лучники сами и криво.
+/// Отряд скелетов (лучники и/или копейщики) при рыцаре.
+/// Высокоуровневые приказы: форма строя, цель, залп, атака.
+/// Слоты без поиска пути. Звуковые команды.
+/// Смерть рыцаря — Disband.
 /// </summary>
 public class SkeletonSquad : MonoBehaviour
 {
@@ -12,21 +13,23 @@ public class SkeletonSquad : MonoBehaviour
 
     [Header("Состав")]
     public GameObject archerPrefab;
-    public int archerCount = 12;
+    public int archerCount = 20;
     public Transform[] existingArchers;
+    public GameObject spearmanPrefab;
+    public int spearmanCount = 20;
+    public Transform[] existingSpearmen;
 
-    [Header("Маршрут")]
+    [Header("Маршрут / якорь")]
     public Transform[] orderPoints;
     public int marchGait = 1;
     public float waypointArrive = 2.4f;
 
     [Header("Строй")]
-    public int columnFiles = 2;
-    public float fileSpacing = 1.7f;
-    public float rankSpacing = 1.85f;
-    public float slotArrive = 0.75f;
-    [Tooltip("Если шеренга смотрит мимо врага больше этого угла — перестроить.")]
-    public float reformAngle = 38f;
+    public int columnFiles = 4;
+    public float fileSpacing = 1.6f;
+    public float rankSpacing = 1.7f;
+    public float slotArrive = 0.8f;
+    public float reformAngle = 30f;
     public float escortSide = 2.4f;
     public float escortBack = 0.8f;
 
@@ -37,10 +40,20 @@ public class SkeletonSquad : MonoBehaviour
     public float engageRange = 28f;
     public float loseRange = 42f;
 
+    [Header("Звук команд")]
+    public AudioClip orderMarch;
+    public AudioClip orderBattle;
+    public AudioClip orderTarget;
+    public AudioClip orderVolley;
+    public AudioClip orderAttack;
+    public float voiceVolume = 0.85f;
+    public float voiceRange = 48f;
+
     [Header("Спавн без префаба")]
     public float dummyHeight = 1.8f;
     public float dummyRadius = 0.28f;
     public Color dummyColor = new Color(0.82f, 0.8f, 0.72f, 1f);
+    public Color spearColor = new Color(0.65f, 0.62f, 0.55f, 1f);
 
     public SkeletonBrain Knight { get; private set; }
     public Form CurrentForm { get; private set; } = Form.Column;
@@ -51,18 +64,37 @@ public class SkeletonSquad : MonoBehaviour
     public Vector3 EscortPoint { get; private set; }
     public Transform Threat { get; private set; }
 
-    readonly List<SkeletonArcherBrain> _archers = new List<SkeletonArcherBrain>(16);
+    readonly List<SkeletonArcherBrain> _archers = new List<SkeletonArcherBrain>(24);
+    readonly List<SkeletonSpearmanBrain> _spearmen = new List<SkeletonSpearmanBrain>(24);
     readonly List<Vector3> _route = new List<Vector3>(16);
-    readonly List<Vector3> _slots = new List<Vector3>(16);
+    readonly List<Vector3> _slots = new List<Vector3>(48);
     int _routeIndex;
     float _volleyPhaseUntil;
     float _volleyReadyTime;
+    bool _volleyMode;
+    bool _attackMode;
     enum VolleyPhase { Idle, Drawing, Recover }
     VolleyPhase _volley;
     Pathfinder _pathfinder;
     Transform _hold;
+    AudioSource _voice;
 
     public int AliveCount
+    {
+        get
+        {
+            int n = 0;
+            for (int i = 0; i < _archers.Count; i++)
+                if (Live(_archers[i])) n++;
+            for (int i = 0; i < _spearmen.Count; i++)
+                if (LiveSpear(_spearmen[i])) n++;
+            return n;
+        }
+    }
+
+    public bool HasArchers => ArcherCount > 0 && !Broken;
+    public bool HasSpearmen => SpearmanCount > 0 && !Broken;
+    public int ArcherCount
     {
         get
         {
@@ -72,8 +104,16 @@ public class SkeletonSquad : MonoBehaviour
             return n;
         }
     }
-
-    public bool HasArchers => AliveCount > 0 && !Broken;
+    public int SpearmanCount
+    {
+        get
+        {
+            int n = 0;
+            for (int i = 0; i < _spearmen.Count; i++)
+                if (LiveSpear(_spearmen[i])) n++;
+            return n;
+        }
+    }
 
     public void Bind(SkeletonBrain knight)
     {
@@ -84,7 +124,7 @@ public class SkeletonSquad : MonoBehaviour
                 orderPoints = knight.waypoints;
         }
         BuildRouteFromPoints();
-        if (_archers.Count == 0)
+        if (_archers.Count == 0 && _spearmen.Count == 0)
             SpawnOrCollect();
         Head = transform.position;
         Forward = flatten(transform.forward);
@@ -94,6 +134,12 @@ public class SkeletonSquad : MonoBehaviour
     void Awake()
     {
         _pathfinder = FindObjectOfType<Pathfinder>();
+        _voice = GetComponent<AudioSource>();
+        if (_voice == null) _voice = gameObject.AddComponent<AudioSource>();
+        _voice.spatialBlend = 1f;
+        _voice.minDistance = 6f;
+        _voice.maxDistance = voiceRange;
+        _voice.volume = voiceVolume;
     }
 
     void Start()
@@ -109,7 +155,7 @@ public class SkeletonSquad : MonoBehaviour
     {
         if (Broken) return;
         Prune();
-        if (_archers.Count == 0) return;
+        if (_archers.Count == 0 && _spearmen.Count == 0) return;
 
         if (Threat != null && !Alive(Threat))
             Threat = null;
@@ -119,11 +165,79 @@ public class SkeletonSquad : MonoBehaviour
         PushSlots();
         FormationReady = AllInSlots();
         TickVolley();
+        TickAttackMode();
     }
 
-    public void SetThreat(Transform target)
+    // Высокоуровневые приказы (стратегия)
+    public void OrderMarching()
     {
-        Threat = Alive(target) ? target : null;
+        if (Broken) return;
+        bool changed = CurrentForm != Form.Column || _attackMode || _volleyMode || Threat != null;
+        if (_route.Count == 0) BuildRouteFromPoints();
+        CurrentForm = Form.Column;
+        _attackMode = false;
+        _volleyMode = false;
+        Threat = null;
+        CancelVolley();
+        for (int i = 0; i < _spearmen.Count; i++)
+            if (LiveSpear(_spearmen[i])) _spearmen[i].OrderHold();
+        if (changed)
+            PlayVoice(orderMarch, "Леденящий душу вой. Команда на незнакомом языке.");
+    }
+
+    public void OrderBattle()
+    {
+        if (Broken) return;
+        bool changed = CurrentForm != Form.Rank;
+        CurrentForm = Form.Rank;
+        if (Threat != null)
+        {
+            Vector3 to = Threat.position - RankOrigin();
+            to.y = 0f;
+            if (to.sqrMagnitude > 0.01f)
+                Forward = to.normalized;
+        }
+        if (changed)
+            PlayVoice(orderBattle, "Резкий клич. Команда на незнакомом языке.");
+    }
+
+    public void DesignateTarget(Transform target)
+    {
+        if (Broken) return;
+        Transform next = Alive(target) ? target : null;
+        bool changed = next != null && next != Threat;
+        Threat = next;
+        if (Threat != null && CurrentForm == Form.Rank)
+        {
+            Vector3 to = Threat.position - RankOrigin();
+            to.y = 0f;
+            if (to.sqrMagnitude > 0.01f)
+                Forward = to.normalized;
+        }
+        if (changed)
+            PlayVoice(orderTarget, "Низкий рык. Команда на незнакомом языке.");
+    }
+
+    public void OrderVolleyMode(bool on)
+    {
+        if (Broken) return;
+        bool changed = on && !_volleyMode;
+        _volleyMode = on;
+        if (changed) PlayVoice(orderVolley, "Короткий свист. Команда на незнакомом языке.");
+        else if (!on) CancelVolley();
+    }
+
+    public void OrderAttackMode(bool on)
+    {
+        if (Broken) return;
+        bool changed = on && !_attackMode;
+        _attackMode = on;
+        if (changed) PlayVoice(orderAttack, "Гулкий вой. Команда на незнакомом языке.");
+        else if (!on)
+        {
+            for (int i = 0; i < _spearmen.Count; i++)
+                if (LiveSpear(_spearmen[i])) _spearmen[i].OrderHold();
+        }
     }
 
     public void IssueMarch(IList<Vector3> points)
@@ -211,18 +325,31 @@ public class SkeletonSquad : MonoBehaviour
     {
         Broken = true;
         CancelVolley();
+        _volleyMode = false;
+        _attackMode = false;
         for (int i = 0; i < _archers.Count; i++)
         {
             if (!Live(_archers[i])) continue;
             _archers[i].BreakRanks();
         }
+        for (int i = 0; i < _spearmen.Count; i++)
+        {
+            if (!LiveSpear(_spearmen[i])) continue;
+            _spearmen[i].BreakRanks();
+        }
         _archers.Clear();
+        _spearmen.Clear();
         Threat = null;
     }
 
     public void Forget(SkeletonArcherBrain archer)
     {
         _archers.Remove(archer);
+    }
+
+    public void ForgetSpearman(SkeletonSpearmanBrain spear)
+    {
+        _spearmen.Remove(spear);
     }
 
     public static void ApplyEnemyLayer(GameObject go)
@@ -253,27 +380,46 @@ public class SkeletonSquad : MonoBehaviour
                 if (a != null) AddArcher(a);
             }
         }
+        if (existingSpearmen != null)
+        {
+            for (int i = 0; i < existingSpearmen.Length; i++)
+            {
+                if (existingSpearmen[i] == null) continue;
+                var s = existingSpearmen[i].GetComponent<SkeletonSpearmanBrain>();
+                if (s != null) AddSpearman(s);
+            }
+        }
 
-        var found = GetComponentsInChildren<SkeletonArcherBrain>(true);
-        for (int i = 0; i < found.Length; i++)
-            AddArcher(found[i]);
+        var foundA = GetComponentsInChildren<SkeletonArcherBrain>(true);
+        for (int i = 0; i < foundA.Length; i++)
+            AddArcher(foundA[i]);
+        var foundS = GetComponentsInChildren<SkeletonSpearmanBrain>(true);
+        for (int i = 0; i < foundS.Length; i++)
+            AddSpearman(foundS[i]);
 
-        int need = Mathf.Max(0, archerCount - _archers.Count);
         if (_hold == null)
         {
-            var go = new GameObject(name + "_Archers");
+            var go = new GameObject(name + "_Units");
             go.transform.position = transform.position;
             _hold = go.transform;
         }
 
-        for (int i = 0; i < need; i++)
+        int needA = Mathf.Max(0, archerCount - _archers.Count);
+        for (int i = 0; i < needA; i++)
         {
-            var a = SpawnOne(i);
+            var a = SpawnArcher(i);
             if (a != null) AddArcher(a);
+        }
+
+        int needS = Mathf.Max(0, spearmanCount - _spearmen.Count);
+        for (int i = 0; i < needS; i++)
+        {
+            var s = SpawnSpearman(i);
+            if (s != null) AddSpearman(s);
         }
     }
 
-    SkeletonArcherBrain SpawnOne(int index)
+    SkeletonArcherBrain SpawnArcher(int index)
     {
         Vector3 pos = transform.position - transform.forward * (1.6f + index * 0.35f);
         pos += transform.right * ((index % 2 == 0) ? -0.8f : 0.8f);
@@ -281,17 +427,12 @@ public class SkeletonSquad : MonoBehaviour
 
         GameObject go;
         if (archerPrefab != null)
-        {
             go = Instantiate(archerPrefab, pos, transform.rotation);
-        }
         else
-        {
-            go = BuildDummy(pos);
-        }
+            go = BuildDummy(pos, "SkeletonArcher", dummyColor, true);
 
         go.name = "SkeletonArcher_" + index;
         go.transform.SetParent(_hold, true);
-
         var brain = go.GetComponent<SkeletonArcherBrain>();
         if (brain == null) brain = go.AddComponent<SkeletonArcherBrain>();
         if (go.GetComponent<NpcRanged>() == null) go.AddComponent<NpcRanged>();
@@ -299,9 +440,29 @@ public class SkeletonSquad : MonoBehaviour
         return brain;
     }
 
-    GameObject BuildDummy(Vector3 pos)
+    SkeletonSpearmanBrain SpawnSpearman(int index)
     {
-        var go = new GameObject("SkeletonArcher");
+        Vector3 pos = transform.position - transform.forward * (1.6f + index * 0.35f);
+        pos += transform.right * ((index % 2 == 0) ? -1.4f : 1.4f);
+        pos = Snap(pos);
+
+        GameObject go;
+        if (spearmanPrefab != null)
+            go = Instantiate(spearmanPrefab, pos, transform.rotation);
+        else
+            go = BuildDummy(pos, "SkeletonSpearman", spearColor, false);
+
+        go.name = "SkeletonSpearman_" + index;
+        go.transform.SetParent(_hold, true);
+        var brain = go.GetComponent<SkeletonSpearmanBrain>();
+        if (brain == null) brain = go.AddComponent<SkeletonSpearmanBrain>();
+        ApplyEnemyLayer(go);
+        return brain;
+    }
+
+    GameObject BuildDummy(Vector3 pos, string kind, Color color, bool ranged)
+    {
+        var go = new GameObject(kind);
         go.transform.position = pos;
         go.transform.rotation = transform.rotation;
 
@@ -315,8 +476,9 @@ public class SkeletonSquad : MonoBehaviour
         go.AddComponent<PlayerResources>();
         go.AddComponent<PlayerLoadout>();
         go.AddComponent<NpcPerception>();
-        go.AddComponent<NpcRanged>();
-        go.AddComponent<SkeletonArcherBrain>();
+        if (ranged) go.AddComponent<NpcRanged>();
+        if (ranged) go.AddComponent<SkeletonArcherBrain>();
+        else go.AddComponent<SkeletonSpearmanBrain>();
 
         var vis = GameObject.CreatePrimitive(PrimitiveType.Capsule);
         vis.name = "Body";
@@ -330,8 +492,8 @@ public class SkeletonSquad : MonoBehaviour
         if (sh != null)
         {
             var mat = new Material(sh);
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", dummyColor);
-            if (mat.HasProperty("_Color")) mat.SetColor("_Color", dummyColor);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
             mr.material = mat;
         }
 
@@ -356,6 +518,16 @@ public class SkeletonSquad : MonoBehaviour
         a.marchGait = marchGait;
     }
 
+    void AddSpearman(SkeletonSpearmanBrain s)
+    {
+        if (s == null || _spearmen.Contains(s)) return;
+        if (s.transform == transform) return;
+        _spearmen.Add(s);
+        s.BindSquad(this, _archers.Count + _spearmen.Count - 1);
+        s.arriveDistance = slotArrive;
+        s.marchGait = marchGait;
+    }
+
     void Prune()
     {
         for (int i = _archers.Count - 1; i >= 0; i--)
@@ -365,6 +537,14 @@ public class SkeletonSquad : MonoBehaviour
         }
         for (int i = 0; i < _archers.Count; i++)
             _archers[i].SlotIndex = i;
+
+        for (int i = _spearmen.Count - 1; i >= 0; i--)
+        {
+            if (!LiveSpear(_spearmen[i]))
+                _spearmen.RemoveAt(i);
+        }
+        for (int i = 0; i < _spearmen.Count; i++)
+            _spearmen[i].SlotIndex = _archers.Count + i;
     }
 
     void BuildRouteFromPoints()
@@ -406,15 +586,15 @@ public class SkeletonSquad : MonoBehaviour
         if (CurrentForm == Form.Rank)
             Head = RankOrigin();
 
+        int total = _archers.Count + _spearmen.Count;
         int files = CurrentForm == Form.Rank
             ? Mathf.Max(1, AliveCount)
             : Mathf.Max(1, columnFiles);
-        int n = _archers.Count;
-        while (_slots.Count < n) _slots.Add(Vector3.zero);
-        if (_slots.Count > n) _slots.RemoveRange(n, _slots.Count - n);
+        while (_slots.Count < total) _slots.Add(Vector3.zero);
+        if (_slots.Count > total) _slots.RemoveRange(total, _slots.Count - total);
 
         Vector3 right = Vector3.Cross(Vector3.up, Forward);
-        for (int i = 0; i < n; i++)
+        for (int i = 0; i < total; i++)
         {
             int file = i % files;
             int row = i / files;
@@ -456,6 +636,12 @@ public class SkeletonSquad : MonoBehaviour
             s += _archers[i].transform.position;
             n++;
         }
+        for (int i = 0; i < _spearmen.Count; i++)
+        {
+            if (!LiveSpear(_spearmen[i])) continue;
+            s += _spearmen[i].transform.position;
+            n++;
+        }
         if (n == 0) return transform.position;
         s /= n;
         s.y = transform.position.y;
@@ -464,6 +650,7 @@ public class SkeletonSquad : MonoBehaviour
 
     void PushSlots()
     {
+        int ai = 0;
         for (int i = 0; i < _archers.Count; i++)
         {
             if (!Live(_archers[i])) continue;
@@ -474,7 +661,21 @@ public class SkeletonSquad : MonoBehaviour
                 to.y = 0f;
                 if (to.sqrMagnitude > 0.01f) face = to.normalized;
             }
-            _archers[i].SetSlot(_slots[i], face, marchGait);
+            _archers[i].SetSlot(_slots[ai], face, marchGait);
+            ai++;
+        }
+        for (int i = 0; i < _spearmen.Count; i++)
+        {
+            if (!LiveSpear(_spearmen[i])) continue;
+            Vector3 face = Forward;
+            if (CurrentForm == Form.Rank && Threat != null)
+            {
+                Vector3 to = Threat.position - _spearmen[i].transform.position;
+                to.y = 0f;
+                if (to.sqrMagnitude > 0.01f) face = to.normalized;
+            }
+            _spearmen[i].SetSlot(_slots[ai], face, marchGait);
+            ai++;
         }
     }
 
@@ -486,6 +687,13 @@ public class SkeletonSquad : MonoBehaviour
             if (!Live(_archers[i])) continue;
             need++;
             if (_archers[i].InSlot) ok++;
+        }
+        for (int i = 0; i < _spearmen.Count; i++)
+        {
+            if (!LiveSpear(_spearmen[i])) continue;
+            if (_spearmen[i].CurrentMode == SkeletonSpearmanBrain.Mode.Attack) continue;
+            need++;
+            if (_spearmen[i].InSlot) ok++;
         }
         return need > 0 && ok >= need;
     }
@@ -525,6 +733,37 @@ public class SkeletonSquad : MonoBehaviour
 
         if (_volley == VolleyPhase.Recover && Time.time >= _volleyPhaseUntil)
             _volley = VolleyPhase.Idle;
+
+        // Авто-залп пока действует приказ
+        if (_volleyMode && _volley == VolleyPhase.Idle && Time.time >= _volleyReadyTime
+            && CurrentForm == Form.Rank && FormationReady && Threat != null)
+        {
+            _volley = VolleyPhase.Drawing;
+            _volleyPhaseUntil = Time.time + volleyDraw;
+            for (int i = 0; i < _archers.Count; i++)
+            {
+                if (!Live(_archers[i])) continue;
+                _archers[i].OrderDraw();
+            }
+        }
+    }
+
+    void TickAttackMode()
+    {
+        if (!_attackMode || Threat == null) return;
+        for (int i = 0; i < _spearmen.Count; i++)
+        {
+            if (!LiveSpear(_spearmen[i])) continue;
+            _spearmen[i].OrderAttack(Threat);
+        }
+    }
+
+    void PlayVoice(AudioClip clip, string subtitle)
+    {
+        if (clip != null && _voice != null)
+            _voice.PlayOneShot(clip, voiceVolume);
+        if (!string.IsNullOrEmpty(subtitle))
+            SubtitleSystem.Show(subtitle);
     }
 
     void CancelVolley()
@@ -556,6 +795,12 @@ public class SkeletonSquad : MonoBehaviour
     {
         return a != null && a.isActiveAndEnabled
             && (a.resources == null || a.resources.IsAlive);
+    }
+
+    static bool LiveSpear(SkeletonSpearmanBrain s)
+    {
+        return s != null && s.isActiveAndEnabled
+            && (s.resources == null || s.resources.IsAlive);
     }
 
     static bool Alive(Transform t)

@@ -70,6 +70,7 @@ public class WerewolfSurroundBrain : MonoBehaviour
     private State _state = State.Hold;
     private Vector3 _target;
     private float _holdTimer;
+    private bool _chasing;
 
     void Start()
     {
@@ -96,8 +97,15 @@ public class WerewolfSurroundBrain : MonoBehaviour
         var pack = WerewolfPackManager.Instance;
         bool packScatter = pack != null && pack.IsPackScattering;
 
-        // До minDistance — только догон (без секторов/разбега по кольцу).
-        if (!packScatter && dist > minDistance)
+        // Догон — только снаружи кольца (> preferredDistance) с гистерезисом, чтобы
+        // внутри полосы minDistance..preferredDistance (20–32 м) работали Hold/Circle.
+        float outerEnter = Mathf.Max(minDistance + 1f, preferredDistance - 1.5f);
+        float outerExit = preferredDistance + 1.5f;
+        if (packScatter) _chasing = false;
+        else if (dist > outerExit) _chasing = true;
+        else if (dist <= outerEnter) _chasing = false;
+
+        if (!packScatter && _chasing)
         {
             if (locomotion != null)
             {
@@ -147,7 +155,8 @@ public class WerewolfSurroundBrain : MonoBehaviour
 
             case State.Retreat:
                 bool reached = locomotion.MoveTo(_target, fleeSpeed, dt);
-                if (!packScatter && !threatened) { EnterHold(); break; }
+                float safeRetreatExit = Mathf.Min(preferredDistance - 1f, minDistance + 2f);
+                if (!packScatter && dist >= safeRetreatExit) { EnterHold(); break; }
                 if (reached) _target = packScatter ? ComputeScatterPoint() : ComputeRetreatPoint();
                 break;
         }

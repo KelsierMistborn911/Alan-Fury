@@ -15,7 +15,7 @@ public class TrackChain
     public readonly int ownerId;
     public TrackKind.Source source;
 
-    /// <summary>Время жизни одной точки (с). ≤0 → TrackRegistry.DefaultPointLifetime.</summary>
+    /// <summary>Время жизни одной точки (с). ≤0 → TrackRegistry.DefaultPointLifetime; если и оно ≤0 — без истечения (до конца сессии).</summary>
     public float pointLifetimeSeconds = -1f;
 
     /// <summary>Жёсткий лимит точек (страховка). ≤0 — без лимита. Лишнее тоже режется с хвоста.</summary>
@@ -24,6 +24,9 @@ public class TrackChain
     readonly List<TrackPoint> _points = new List<TrackPoint>(32);
     readonly List<TrackMark> _marks = new List<TrackMark>(32);
     int _nextSeq;
+
+    /// <summary>Растёт при любом изменении цепочки (Append / Trim / Detach / Clear / раскрытие) — визуал перестраивается по нему.</summary>
+    public int Version { get; private set; }
 
     public TrackChain(int ownerId, TrackKind.Source source)
     {
@@ -56,10 +59,11 @@ public class TrackChain
         _marks.Add(mark);
         if (mark != null)
             mark.BindChain(this);
+        Version++;
     }
 
     /// <summary>
-    /// Срезать с хвоста точки, у которых (now - spawnedAt) ≥ lifetime, плюс лишние сверх maxPoints.
+    /// Срезать с хвоста точки, у которых (now - spawnedAt) ≥ lifetime (при lifetime ≤0 по возрасту не режем), плюс лишние сверх maxPoints.
     /// Идёт с хвоста и останавливается на первой «живой» точке — голова не трогается.
     /// Удалённые метки складываются в removed (их уничтожает реестр).
     /// </summary>
@@ -72,7 +76,7 @@ public class TrackChain
         {
             var p = _points[n];
             bool overCap = maxPoints > 0 && (count - n) > maxPoints;
-            bool expired = p == null || (now - p.spawnedAt) >= life;
+            bool expired = p == null || (life > 0f && (now - p.spawnedAt) >= life);
             if (!expired && !overCap) break;
             n++;
         }
@@ -90,6 +94,7 @@ public class TrackChain
         // Новый хвост — начало отрезка
         if (_points.Count > 0 && _points[0] != null)
             _points[0].SetBreakBefore(true);
+        Version++;
         return n;
     }
 
@@ -98,7 +103,7 @@ public class TrackChain
     {
         if (mark == null) return;
         int i = _marks.IndexOf(mark);
-        if (i >= 0) _marks[i] = null;
+        if (i >= 0) { _marks[i] = null; Version++; }
     }
 
     public int IndexOf(TrackMark mark)
@@ -162,5 +167,40 @@ public class TrackChain
                 if (_marks[i] != null) removed.Add(_marks[i]);
         _points.Clear();
         _marks.Clear();
+        Version++;
+    }
+
+    /// <summary>
+    /// Раскрыть метку и по neighbours соседей в каждую сторону (до разрыва breakBefore) на seconds секунд.
+    /// Раскрытые метки видны всегда и соединяются мягкой линией (TrackChainVisual).
+    /// </summary>
+    public void RevealAround(TrackMark center, int neighbours, float seconds)
+    {
+        if (center == null) return;
+        int i = IndexOf(center);
+        center.Reveal(seconds);
+        if (i < 0) return;
+        neighbours = Mathf.Max(0, neighbours);
+
+        int taken = 0;
+        for (int j = i + 1; j < _marks.Count && taken < neighbours; j++)
+        {
+            var p = _points[j];
+            if (p == null || p.breakBefore) break;
+            if (_marks[j] == null) continue;
+            _marks[j].Reveal(seconds);
+            taken++;
+        }
+
+        taken = 0;
+        for (int j = i - 1; j >= 0 && taken < neighbours; j--)
+        {
+            var cur = _points[j + 1];
+            if (cur == null || cur.breakBefore) break;
+            if (_marks[j] == null) continue;
+            _marks[j].Reveal(seconds);
+            taken++;
+        }
+        Version++;
     }
 }

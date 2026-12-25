@@ -17,7 +17,7 @@ public class TrailSpawner : MonoBehaviour
 
     [Header("Сэмплинг")]
     [Tooltip("Метры между бросками (клетка часто ~4 м).")]
-    public float sampleMeters = 4f;
+    public float sampleMeters = 8f;
     [Tooltip("Базовый шанс успеха броска (редко).")]
     [Range(0.01f, 1f)]
     public float baseChance = 0.07f;
@@ -36,13 +36,20 @@ public class TrailSpawner : MonoBehaviour
     [Tooltip("Стоимость клетки 1 = норма; выше → хуже проходимость → выше шанс.")]
     public float costSoftMax = 3f;
 
+    [Header("Взаимодействие с окружением")]
+    [Tooltip("След — редкое взаимодействие с окружением: полный шанс только на трудной клетке (стоимость > 1, кусты / корни), у дерева или в укрытии.")]
+    public bool requireEnvironmentInteraction = true;
+    [Tooltip("Множитель шанса на открытой ровной земле (0 — следов на равнине нет).")]
+    [Range(0f, 1f)]
+    public float openGroundChanceMult = 0.12f;
+
     [Header("Сила метки")]
     public float strengthFromNotice = 0.55f;
     public float strengthNoise = 0.15f;
 
     [Header("Цепочка")]
-    [Tooltip("Время жизни одной точки цепочки (с). Хвост старше — срезается.")]
-    public float pointLifetimeSeconds = 110f;
+    [Tooltip("Время жизни одной точки цепочки (с). Хвост старше — срезается. ≤0 — следы живут до конца сессии.")]
+    public float pointLifetimeSeconds = 0f;
     [Tooltip("Страховочный лимит точек в цепочке (0 = без лимита). Лишнее режется с хвоста.")]
     public int maxChainPoints = 0;
     [Tooltip("Разрыв цепочки, если от прошлой точки дальше этого (м).")]
@@ -147,6 +154,9 @@ public class TrailSpawner : MonoBehaviour
         float notice = ResolveNoticeability();
         float terrain = TerrainFactor(at);
         float chance = notice * terrain * baseChance * Mathf.Max(0.05f, armorNoticeMult);
+        // Открытая земля — лишь редкий запасной шанс; основная причина следа — окружение
+        if (requireEnvironmentInteraction && !IsEnvironmentInteraction(at))
+            chance *= Mathf.Clamp01(openGroundChanceMult);
         chance = Mathf.Clamp01(chance);
 
         if (Random.value > chance) return;
@@ -232,6 +242,17 @@ public class TrailSpawner : MonoBehaviour
         // 1 = норма; выше cost → выше шанс (кусты / топь)
         float t = Mathf.Clamp(cost, 0.5f, Mathf.Max(1f, costSoftMax));
         return t;
+    }
+
+    /// <summary>Клетка — взаимодействие с окружением: труднопроходимая (cost > 1), дерево / ствол или укрытие.</summary>
+    bool IsEnvironmentInteraction(Vector3 world)
+    {
+        if (mapGrid == null || !mapGrid.IsReady) return false;
+        mapGrid.WorldToCell(world, out int cx, out int cz);
+        if (mapGrid.GetCost(cx, cz) > 1.01f) return true;
+        var flags = mapGrid.GetFlags(cx, cz);
+        if ((flags & (MapGrid.OccupancyFlags.Tree | MapGrid.OccupancyFlags.TreeTrunk)) != 0) return true;
+        return mapGrid.HasSightCover(cx, cz);
     }
 
     static TrackKind.Interaction RollInteraction(float terrainFactor)

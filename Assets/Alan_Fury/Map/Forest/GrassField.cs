@@ -59,6 +59,9 @@ public class GrassField : MonoBehaviour
     public float minForwardSpeed = 1.2f;
     [Range(0f, 1f)] public float forwardDot = 0.25f;
 
+    [Header("Отладка")]
+    public bool verboseLogs = false;
+
     [Header("Стриминг")]
     [Tooltip("Как NatureRenderer.streamCheckEveryNFrames.")]
     public int streamCheckEveryNFrames = 45;
@@ -567,7 +570,8 @@ public class GrassField : MonoBehaviour
             entry.renderer = mr;
         }
         _sectors[new Vector2Int(sx, sz)] = entry;
-        Debug.Log($"[AF.Load] GrassField.BakeSector {sx},{sz} cpu={_jMs:0.0}ms steps={_jSteps} rays={_jRays} verts={_verts.Count}");
+        if (verboseLogs)
+            Debug.Log($"[AF.Load] GrassField.BakeSector {sx},{sz} cpu={_jMs:0.0}ms steps={_jSteps} rays={_jRays} verts={_verts.Count}");
         _jobActive = false;
         _cActive = false;
     }

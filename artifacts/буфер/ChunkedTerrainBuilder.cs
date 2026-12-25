@@ -690,8 +690,54 @@ public class ChunkedTerrainBuilder : MonoBehaviour
     {
         if (go == null) return;
         chunks.Remove(go);
+        DestroyRuntimeMeshes(go);
         if (Application.isPlaying) Destroy(go);
         else DestroyImmediate(go);
+    }
+
+    /// <summary>Освобождает runtime-меши (чанк и дочерние объекты вроде Road), не трогая ассеты проекта.</summary>
+    public static void DestroyRuntimeMeshes(GameObject go)
+    {
+        if (go == null) return;
+        HashSet<Mesh> destroyed = null;
+
+        var filters = go.GetComponentsInChildren<MeshFilter>(true);
+        for (int i = 0; i < filters.Length; i++)
+        {
+            var mf = filters[i];
+            if (mf == null) continue;
+            var m = mf.sharedMesh;
+            if (m == null) continue;
+            mf.sharedMesh = null;
+#if UNITY_EDITOR
+            if (UnityEditor.AssetDatabase.Contains(m)) continue;
+#endif
+            if (destroyed == null) destroyed = new HashSet<Mesh>();
+            if (destroyed.Add(m))
+            {
+                if (Application.isPlaying) Destroy(m);
+                else DestroyImmediate(m);
+            }
+        }
+
+        var colliders = go.GetComponentsInChildren<MeshCollider>(true);
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            var mc = colliders[i];
+            if (mc == null) continue;
+            var m = mc.sharedMesh;
+            if (m == null) continue;
+            mc.sharedMesh = null;
+#if UNITY_EDITOR
+            if (UnityEditor.AssetDatabase.Contains(m)) continue;
+#endif
+            if (destroyed == null) destroyed = new HashSet<Mesh>();
+            if (destroyed.Add(m))
+            {
+                if (Application.isPlaying) Destroy(m);
+                else DestroyImmediate(m);
+            }
+        }
     }
 
     Color StreamColor(float h)

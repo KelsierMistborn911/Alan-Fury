@@ -15,7 +15,7 @@ public class TrackChain
     public readonly int ownerId;
     public TrackKind.Source source;
 
-    /// <summary>Время жизни одной точки (с). ≤0 → TrackRegistry.DefaultPointLifetime.</summary>
+    /// <summary>Время жизни одной точки (с). ≤0 → TrackRegistry.DefaultPointLifetime; если и оно ≤0 — без истечения (до конца сессии).</summary>
     public float pointLifetimeSeconds = -1f;
 
     /// <summary>Жёсткий лимит точек (страховка). ≤0 — без лимита. Лишнее тоже режется с хвоста.</summary>
@@ -63,7 +63,7 @@ public class TrackChain
     }
 
     /// <summary>
-    /// Срезать с хвоста точки, у которых (now - spawnedAt) ≥ lifetime, плюс лишние сверх maxPoints.
+    /// Срезать с хвоста точки, у которых (now - spawnedAt) ≥ lifetime (при lifetime ≤0 по возрасту не режем), плюс лишние сверх maxPoints.
     /// Идёт с хвоста и останавливается на первой «живой» точке — голова не трогается.
     /// Удалённые метки складываются в removed (их уничтожает реестр).
     /// </summary>
@@ -76,7 +76,7 @@ public class TrackChain
         {
             var p = _points[n];
             bool overCap = maxPoints > 0 && (count - n) > maxPoints;
-            bool expired = p == null || (now - p.spawnedAt) >= life;
+            bool expired = p == null || (life > 0f && (now - p.spawnedAt) >= life);
             if (!expired && !overCap) break;
             n++;
         }

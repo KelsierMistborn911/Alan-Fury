@@ -196,7 +196,12 @@ public class WerewolfLocomotion : MonoBehaviour
         _horizVel = Vector3.zero;
         _stepImpulse = 0f;
         _leaping = false;
+        _vaulting = false;
+        _vaultTimer = 0f;
+        _stanceTimer = 0f;
         _step.Cancel();
+        ClearClingPartner();
+        IgnorePlayerCollision(false);
         CurrentGait = 0;
         if (animator != null)
         {
@@ -422,6 +427,18 @@ public class WerewolfLocomotion : MonoBehaviour
 
         float dt = Time.deltaTime;
 
+        // Мёртвое тело: ни перелазов, ни хватки, ни движения — только гравитация к земле.
+        if (_deadStop)
+        {
+            _vaulting = false;
+            if (IsClinging) ClearClingPartner();
+            if (_cc.isGrounded && _vertVel <= 0f) _vertVel = -2f;
+            else _vertVel += gravity * dt;
+            _cc.Move(Vector3.up * (_vertVel * dt));
+            CurrentGait = 0;
+            return;
+        }
+
         // Перелаз сам двигает оборотня — остальную физику в этом кадре пропускаем.
         if (_vaulting) { TickVault(dt); return; }
 
@@ -434,7 +451,7 @@ public class WerewolfLocomotion : MonoBehaviour
 
         SyncPlayerCollision();
 
-        bool active = !_deadStop && _moveFrame == Time.frameCount && _stanceTimer <= 0f && !IsClinging;
+        bool active = _moveFrame == Time.frameCount && _stanceTimer <= 0f && !IsClinging;
         Vector3 pos = transform.position;
 
         if (IsClinging && _clingPartner != null)
@@ -565,7 +582,7 @@ public class WerewolfLocomotion : MonoBehaviour
     // Срабатывает, когда CharacterController упирается в коллайдер.
     void OnControllerColliderHit(ControllerColliderHit hit)
     {
-        if (_vaulting || _leaping) return;
+        if (_deadStop || _vaulting || _leaping) return;
         if (!_cc.isGrounded) return;
         if (Time.time - _lastVaultTime < vaultCooldown) return;
         if ((vaultLayers.value & (1 << hit.gameObject.layer)) == 0) return;
@@ -665,7 +682,7 @@ public class WerewolfLocomotion : MonoBehaviour
 
     private void TickClingHold(float dt)
     {
-        if (_clingPartner == null) return;
+        if (_deadStop || _clingPartner == null) return;
         Vector3 to = _clingPartner.position - transform.position;
         to.y = 0f;
         float dist = to.magnitude;
@@ -677,7 +694,9 @@ public class WerewolfLocomotion : MonoBehaviour
         var duty = GetComponent<WolfDuty>();
         if (duty != null && !duty.live) return;
         if (_cc == null || !_cc.enabled) return;
-        _cc.Move(horiz);
+        if (_cc.isGrounded && _vertVel <= 0f) _vertVel = -2f;
+        else _vertVel += gravity * dt;
+        _cc.Move(horiz + Vector3.up * (_vertVel * dt));
         FaceTowards(_clingPartner.position, dt);
         _horizVel = Vector3.zero;
     }

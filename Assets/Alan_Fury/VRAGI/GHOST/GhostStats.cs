@@ -13,6 +13,7 @@ public class GhostStats : MonoBehaviour, IDamageable
     public bool IsAlive => _health > 0f;
 
     public System.Action OnDeath;
+    public float LastHitTime { get; private set; }
 
     private float _health;
     private GhostFlyer _flyer;
@@ -26,6 +27,7 @@ public class GhostStats : MonoBehaviour, IDamageable
     public void TakeDamage(float amount)
     {
         if (!IsAlive) return;
+        LastHitTime = Time.time;
         _health = Mathf.Max(0f, _health - Mathf.Max(0f, amount));
         if (_health <= 0f)
             Die();

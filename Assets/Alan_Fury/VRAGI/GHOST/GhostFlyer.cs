@@ -43,8 +43,19 @@ public class GhostFlyer : MonoBehaviour
     public int slideProbes = 5;
 
     [Header("Бой")]
-    [Tooltip("Вкл — можно клипать сквозь объекты. Мозг выставит позже.")]
+    [Tooltip("Вкл — можно клипать сквозь объекты.")]
     public bool inCombat;
+
+    [Header("Бой — пролёт")]
+    public float flyThroughDamage = 4f;
+    public float flyThroughRange = 1.15f;
+    public float flyThroughCooldown = 1.6f;
+
+    [Header("Бой — залп (фаза 2)")]
+    public bool barrage;
+    public float barrageInterval = 0.45f;
+    public float barrageDamage = 3.5f;
+    public float barrageSpeed = 15f;
 
     [Header("Цель полёта (опционально)")]
     public Transform follow;
@@ -72,6 +83,11 @@ public class GhostFlyer : MonoBehaviour
     private Vector3 _mapOrigin;
     private CapsuleCollider _capsule;
     private Rigidbody _rb;
+    private LocationStream _stream;
+    private Transform _attackTarget;
+    private bool _doFlyThrough;
+    private float _nextContact;
+    private float _nextBarrage;
 
     public void MoveTo(Vector3 worldPoint)
     {
@@ -102,6 +118,47 @@ public class GhostFlyer : MonoBehaviour
     }
 
     public void SetInCombat(bool value) => inCombat = value;
+
+    public void OrderFlyThrough(Transform target)
+    {
+        if (target == null) return;
+        _attackTarget = target;
+        _doFlyThrough = true;
+        inCombat = true;
+        MoveTo(target.position);
+    }
+
+    public void ClearAttack()
+    {
+        _doFlyThrough = false;
+        _attackTarget = null;
+    }
+
+    public void Explode(float damage, float radius)
+    {
+        var player = PlayerRegistry.Instance;
+        if (player != null && player.Count > 0)
+        {
+            for (int i = 0; i < player.Count; i++)
+            {
+                Transform p = player.Players[i];
+                if (p == null) continue;
+                if (Vector3.Distance(transform.position, p.position) > radius) continue;
+                var dmg = p.GetComponentInParent<IDamageable>();
+                if (dmg != null) dmg.TakeDamage(damage, transform.position);
+            }
+        }
+        var stats = GetComponent<GhostStats>();
+        if (stats != null) stats.TakeDamage(9999f);
+        else Destroy(gameObject);
+    }
+
+    public void SetBarrageTarget(Transform target)
+    {
+        _attackTarget = target;
+        barrage = true;
+        inCombat = true;
+    }
 
     void Awake()
     {
@@ -198,6 +255,39 @@ public class GhostFlyer : MonoBehaviour
             Quaternion look = Quaternion.LookRotation(face.normalized, Vector3.up);
             transform.rotation = Quaternion.Slerp(transform.rotation, look, 1f - Mathf.Exp(-turnSpeed * dt));
         }
+
+        TickCombat(dt);
+    }
+
+    void TickCombat(float dt)
+    {
+        if (_doFlyThrough && _attackTarget != null)
+        {
+            Vector3 to = _attackTarget.position - transform.position;
+            to.y = 0f;
+            if (to.sqrMagnitude < flyThroughRange * flyThroughRange && Time.time >= _nextContact)
+            {
+                var dmg = _attackTarget.GetComponentInParent<IDamageable>();
+                if (dmg != null) dmg.TakeDamage(flyThroughDamage, transform.position);
+                _nextContact = Time.time + flyThroughCooldown;
+                _doFlyThrough = false;
+                Arrived = true;
+            }
+            else if (Time.time - _nextContact > 0.2f)
+            {
+                MoveTo(_attackTarget.position);
+            }
+        }
+
+        if (barrage && _attackTarget != null && Time.time >= _nextBarrage)
+        {
+            _nextBarrage = Time.time + barrageInterval;
+            Vector3 origin = transform.position + Vector3.up * 0.4f;
+            Vector3 dir = _attackTarget.position + Vector3.up * 1.1f - origin;
+            if (dir.sqrMagnitude > 0.01f)
+                GhostSpit.Fire(origin, dir, barrageSpeed, barrageDamage, 2.4f, transform,
+                               0.6f, 1.4f, 1.2f, 2f);
+        }
     }
 
     Vector3 DesiredPoint(Vector3 pos)
@@ -282,6 +372,8 @@ public class GhostFlyer : MonoBehaviour
     {
         if (heightSource != null && heightSource.isGenerated)
             return heightSource.GetHeightAtWorldPos(world, _tileSize, _mapOrigin);
+        if (_stream != null)
+            return _stream.HeightAtWorld(world.x, world.z);
 
         Vector3 origin = world + Vector3.up * 40f;
         if (Physics.Raycast(origin, Vector3.down, out RaycastHit hit, 80f, ~0, QueryTriggerInteraction.Ignore))
@@ -310,6 +402,8 @@ public class GhostFlyer : MonoBehaviour
             chunkedBuilder = FindObjectOfType<ChunkedTerrainBuilder>();
         if (boundary == null)
             boundary = FindObjectOfType<MapBoundary>();
+        if (_stream == null)
+            _stream = FindObjectOfType<LocationStream>();
 
         _tileSize = chunkedBuilder != null ? chunkedBuilder.tileSize : 4f;
         if (heightSource != null)

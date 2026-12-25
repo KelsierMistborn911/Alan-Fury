@@ -9,6 +9,9 @@ using UnityEngine;
 /// Работает только в зоне игрока (его гекс + соседние, TrackHexCulling); вне — скан пропускается.
 /// «Следующая метка» берётся по логической цепочке TrackChain (к голове — куда ушло существо),
 /// fallback — поиск по радиусу для меток без цепочки.
+/// Ведение по цепочке: сенсор сам переставляет cue на NextMarkInChain, когда волк дошёл до метки,
+/// а на голове цепочки — вперёд по SuggestedDirection. Пройденные метки запоминаются, чтобы
+/// волк не возвращался на ту же метку по кругу. WerewolfInvestigate не меняется — он идёт к cue.
 /// Найденная метка «читается»: payload расшифровывается в LastReading / LastReadText.
 /// </summary>
 [RequireComponent(typeof(NpcPerception))]
@@ -50,6 +53,18 @@ public class WolfTrackSensor : MonoBehaviour
     [Tooltip("Сканировать только если волк в гексе игрока или соседнем (TrackHexCulling).")]
     public bool onlyNearPlayerHex = true;
 
+    [Header("Ведение по цепочке")]
+    [Tooltip("Дойдя до метки, переставлять cue на следующую метку цепочки (к голове).")]
+    public bool followChain = true;
+    [Tooltip("Запас к радиусу cue: волк «дошёл» до метки, если ближе cueRadius + arriveSlack (как arriveSlack в WerewolfInvestigate).")]
+    public float arriveSlack = 1.5f;
+    [Tooltip("На голове цепочки: насколько вперёд по SuggestedDirection ставить последний cue (м).")]
+    public float headLeadMeters = 6f;
+    [Tooltip("Сколько секунд держать cue впереди головы, прежде чем перестать его обновлять.")]
+    public float headLeadSeconds = 6f;
+    [Tooltip("Сколько секунд пройденная метка не привлекает волка снова (0 — до конца сессии). Новая метка дальше по цепочке снова делает её интересной.")]
+    public float visitedMemorySeconds = 90f;
+
     [Header("Фильтр")]
     [Tooltip("Реагировать на метки других волков.")]
     public bool detectWolfTracks = false;
@@ -84,6 +99,14 @@ public class WolfTrackSensor : MonoBehaviour
     float _nextScan;
     float _nextCueRefresh;
     TrackMark _lastCued;
+
+    // Ведение по цепочке
+    readonly Dictionary<TrackMark, float> _visited = new Dictionary<TrackMark, float>();
+    readonly List<TrackMark> _visitedPrune = new List<TrackMark>(8);
+    TrackMark _target;
+    bool _leading;
+    Vector3 _leadPos;
+    float _leadUntil;
 
     void Awake()
     {
@@ -124,6 +147,9 @@ public class WolfTrackSensor : MonoBehaviour
         }
 
         EnsureMapGrid();
+        if (followChain && TickChainFollow())
+            return;
+
         TrackMark found = ScanBestMark();
         if (found == null)
         {
@@ -132,21 +158,176 @@ public class WolfTrackSensor : MonoBehaviour
             return;
         }
 
-        if (found != CurrentMark)
-            ReadMark(found);
-        CurrentMark = found;
-        SuggestedDirection = TrackRegistry.DirectionFromStrong(found, strongStrength);
+        SetCurrent(found);
 
-        // Цепочка: соседние метки после первой находки (хук API)
-        RefreshChain(found);
+        if (followChain)
+            _target = found;
 
         // Кормим существующий Investigate через cue — без правок WerewolfInvestigate
         MaybeReportCue(found);
     }
 
+    void SetCurrent(TrackMark m)
+    {
+        if (m != CurrentMark)
+            ReadMark(m);
+        CurrentMark = m;
+        SuggestedDirection = TrackRegistry.DirectionFromStrong(m, strongStrength);
+
+        // Цепочка: соседние метки после первой находки (хук API)
+        RefreshChain(m);
+    }
+
+    // ---------- ведение по цепочке ----------
+
+    /// <summary>
+    /// true — сенсор занят ведением (идёт к текущей метке, перешёл к следующей или ведёт от головы)
+    /// и обычный поиск лучшей метки в этом скане не нужен.
+    /// </summary>
+    bool TickChainFollow()
+    {
+        PruneVisited();
+
+        // Последний отрезок: вперёд от головы по направлению следа
+        if (_leading)
+        {
+            if (Time.time < _leadUntil && FlatDist(transform.position, _leadPos) > ArriveDist())
+            {
+                ReportCueAt(_leadPos);
+                return true;
+            }
+            // Дошёл или время вышло — больше не обновляем cue, Investigate сам закончит осмотр
+            _leading = false;
+            _target = null;
+            _lastCued = null;
+            return true;
+        }
+
+        if (_target == null) return false;
+
+        if (!_visited.ContainsKey(_target) && FlatDist(transform.position, _target.transform.position) > ArriveDist())
+        {
+            // Ещё идём к текущей метке — держим cue на ней, не перескакиваем на соседние
+            SetCurrent(_target);
+            MaybeReportCue(_target);
+            return true;
+        }
+
+        // Дошли до метки (или она уже пройдена) — идём дальше по цепочке
+        MarkVisited(_target);
+        TrackMark next = NextUnvisitedFrom(_target);
+        if (next != null)
+        {
+            _target = next;
+            SetCurrent(next);
+            ReportCueAt(next.transform.position);
+            _lastCued = next;
+            _nextCueRefresh = Time.time + Mathf.Max(0.2f, cueRefreshSeconds);
+            return true;
+        }
+
+        // Голова цепочки: направление сильной метки, иначе направление самой метки
+        SetCurrent(_target);
+        Vector3 dir = SuggestedDirection;
+        if (dir.sqrMagnitude < 0.0001f && _target.Point != null)
+        {
+            dir = _target.Point.facing;
+            dir.y = 0f;
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector3.zero;
+        }
+        if (dir.sqrMagnitude > 0.0001f && headLeadMeters > 0f)
+        {
+            _leadPos = _target.transform.position + dir * headLeadMeters;
+            _leadUntil = Time.time + Mathf.Max(0.5f, headLeadSeconds);
+            _leading = true;
+            ReportCueAt(_leadPos);
+            return true;
+        }
+
+        _target = null;
+        _lastCued = null;
+        return true;
+    }
+
+    float ArriveDist()
+    {
+        return Mathf.Max(0.5f, cueRadius) + Mathf.Max(0f, arriveSlack);
+    }
+
+    void ReportCueAt(Vector3 pos)
+    {
+        if (perception == null) return;
+        perception.ReportCue(pos, Mathf.Max(0.5f, cueRadius));
+    }
+
+    /// <summary>Следующая непройденная метка: по цепочке к голове (NextMarkInChain), иначе ближайшая из NearbyMarks.</summary>
+    TrackMark NextUnvisitedFrom(TrackMark from)
+    {
+        if (from == null) return null;
+        RefreshChain(from);
+
+        if (from.Chain != null)
+        {
+            // _chain уже отфильтрован и идёт к голове; берём первую непройденную
+            for (int i = 0; i < _chain.Count; i++)
+            {
+                var m = _chain[i];
+                if (m != null && !IsVisited(m)) return m;
+            }
+            return null;
+        }
+
+        TrackMark best = null;
+        float bestD = float.PositiveInfinity;
+        for (int i = 0; i < _chain.Count; i++)
+        {
+            var m = _chain[i];
+            if (m == null || m == from || IsVisited(m)) continue;
+            float d = FlatDist(from.transform.position, m.transform.position);
+            if (d < bestD) { bestD = d; best = m; }
+        }
+        return best;
+    }
+
+    void MarkVisited(TrackMark m)
+    {
+        if (m == null) return;
+        _visited[m] = Time.time;
+    }
+
+    /// <summary>Метка пройдена и память ещё свежа; но если дальше по цепочке появилась новая метка — снова интересна.</summary>
+    bool IsVisited(TrackMark m)
+    {
+        if (m == null) return false;
+        if (!_visited.TryGetValue(m, out float t)) return false;
+        if (visitedMemorySeconds > 0f && Time.time - t > visitedMemorySeconds) return false;
+        if (m.Chain != null)
+        {
+            var next = m.NextInChain;
+            if (next != null && !_visited.ContainsKey(next)) return false;
+        }
+        return true;
+    }
+
+    void PruneVisited()
+    {
+        if (_visited.Count == 0) return;
+        _visitedPrune.Clear();
+        foreach (var kv in _visited)
+        {
+            bool expired = kv.Key == null || (visitedMemorySeconds > 0f && Time.time - kv.Value > visitedMemorySeconds);
+            if (expired) _visitedPrune.Add(kv.Key);
+        }
+        for (int i = 0; i < _visitedPrune.Count; i++)
+            _visited.Remove(_visitedPrune[i]);
+        _visitedPrune.Clear();
+    }
+
     void ClearCurrent()
     {
         CurrentMark = null;
+        _target = null;
+        _leading = false;
         SuggestedDirection = Vector3.zero;
         ChainDirection = Vector3.zero;
         _chain.Clear();
@@ -175,6 +356,7 @@ public class WolfTrackSensor : MonoBehaviour
         {
             var m = _buf[i];
             if (!IsInteresting(m)) continue;
+            if (followChain && IsVisited(m)) continue;
             if (!CanSense(m)) continue;
             float s = Score(m);
             if (s > bestScore)

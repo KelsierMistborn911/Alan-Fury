@@ -369,9 +369,9 @@ public class WerewolfPackManager : MonoBehaviour
     private readonly List<IPackAgent> _order = new List<IPackAgent>();
     private float _regroupTimer;
 
-    // Токен фронта: кто из фронтовиков сейчас бьёт.
-    private IPackAgent _frontTokenHolder;
-    private float _frontTokenUntil;
+    // Токен фронта: отдельный на каждую цель (0 = Акер, 1 = Скамиус), меняется по таймеру.
+    private readonly IPackAgent[] _frontTokenHolders = new IPackAgent[2];
+    private readonly float[] _frontTokenUntil = new float[2];
 
     // Вой: одноразовый авто-спавн через howlDelay после старта.
     private float _howlTimer;
@@ -554,7 +554,7 @@ public class WerewolfPackManager : MonoBehaviour
     {
         _wolves.Remove(wolf);
         _order.Remove(wolf);
-        if (_frontTokenHolder == wolf) _frontTokenHolder = null;
+        ClearFrontToken(wolf);
         int slot = _attackSlots.IndexOf(wolf);
         if (slot >= 0) _attackSlots[slot] = null;
         if (wolf != null) ForgetVirtual(wolf.Transform);
@@ -1079,7 +1079,7 @@ public class WerewolfPackManager : MonoBehaviour
     {
         if (w == null || !w.IsAlive) return;
         w.SetRole(PackRole.Surround, false);
-        if (_frontTokenHolder == w) { w.SetAttackToken(false); _frontTokenHolder = null; }
+        ClearFrontToken(w);
         OnSlotRevoked?.Invoke(w);
     }
 
@@ -1149,43 +1149,65 @@ public class WerewolfPackManager : MonoBehaviour
                   $"Страх стаи {_packFear:0}/{maxPackFear:0}.");
     }
 
-    // Токен фронта: право удара по очереди, чтобы фронтовики не били друг через друга.
-    // Задний (слот 1, avoidFront) токен игнорирует — ему разрешено всегда.
-    private void UpdateFrontToken()
+    private void ClearFrontToken(IPackAgent w)
     {
-        PruneDead();
-
-        // Не отбираем токен посреди серии (но не дольше frontTokenMaxExtend сверх обычного срока).
-        bool holdMidSeries = _frontTokenHolder != null && _frontTokenHolder.IsAlive
-            && _frontTokenHolder.IsMidSeries
-            && Time.time < _frontTokenUntil + frontTokenMaxExtend;
-
-        if (!holdMidSeries &&
-            (_frontTokenHolder == null || Time.time >= _frontTokenUntil || !_frontTokenHolder.IsAlive))
+        if (w == null) return;
+        for (int t = 0; t < _frontTokenHolders.Length; t++)
         {
-            IPackAgent next = PickNextFrontHolder();
-            // Снять токен с прошлого, выдать новому.
-            if (_frontTokenHolder != null && _frontTokenHolder.IsAlive)
-                _frontTokenHolder.SetAttackToken(false);
-
-            _frontTokenHolder = next;
-            _frontTokenUntil = Time.time + frontTokenHold;
-
-            if (_frontTokenHolder != null)
-                _frontTokenHolder.SetAttackToken(true);
+            if (_frontTokenHolders[t] == w)
+            {
+                if (w.IsAlive) w.SetAttackToken(false);
+                _frontTokenHolders[t] = null;
+            }
         }
     }
 
-    // Следующий занятый слот после текущего держателя (карусель по слотам, пустые пропускаем).
-    private IPackAgent PickNextFrontHolder()
+    // Токен фронта: отдельный на каждую цель (0 = Акер, 1 = Скамиус), чтобы
+    // атакующие одной цели не блокировали атакующих второй.
+    private void UpdateFrontToken()
     {
-        int n = _attackSlots.Count;
-        if (n == 0) return null;
+        PruneDead();
+        int perTarget = Mathf.Max(1, maxAttackersPerTarget);
 
-        int startIdx = _frontTokenHolder != null ? _attackSlots.IndexOf(_frontTokenHolder) : -1;
-        for (int step = 1; step <= n; step++)
+        for (int group = 0; group < 2; group++)
         {
-            int idx = ((startIdx + step) % n + n) % n;
+            int from = group * perTarget;
+            int to = Mathf.Min(_attackSlots.Count, from + perTarget);
+            var holder = _frontTokenHolders[group];
+
+            bool holdMidSeries = holder != null && holder.IsAlive
+                && holder.IsMidSeries
+                && Time.time < _frontTokenUntil[group] + frontTokenMaxExtend;
+
+            if (!holdMidSeries &&
+                (holder == null || Time.time >= _frontTokenUntil[group] || !holder.IsAlive))
+            {
+                IPackAgent next = PickNextFrontHolder(group, from, to);
+                if (holder != null && holder.IsAlive)
+                    holder.SetAttackToken(false);
+
+                _frontTokenHolders[group] = next;
+                _frontTokenUntil[group] = Time.time + frontTokenHold;
+
+                if (next != null)
+                    next.SetAttackToken(true);
+            }
+        }
+    }
+
+    // Следующий занятый слот в группе цели [from..to) после текущего держателя.
+    private IPackAgent PickNextFrontHolder(int group, int from, int to)
+    {
+        int count = to - from;
+        if (count <= 0) return null;
+
+        var holder = _frontTokenHolders[group];
+        int holderSlot = holder != null ? _attackSlots.IndexOf(holder) : -1;
+        int startLocal = (holderSlot >= from && holderSlot < to) ? (holderSlot - from) : -1;
+
+        for (int step = 1; step <= count; step++)
+        {
+            int idx = from + ((startLocal + step) % count + count) % count;
             var cand = _attackSlots[idx];
             if (cand == null || !cand.IsAlive) continue;
             if (IsOrbitSlot(idx)) continue;
@@ -1201,7 +1223,7 @@ public class WerewolfPackManager : MonoBehaviour
             {
                 var dead = _wolves[i];
                 _order.Remove(dead);
-                if (_frontTokenHolder == dead) _frontTokenHolder = null;
+                ClearFrontToken(dead);
                 // Слот освобождается сразу: следующая проверка отдаст его живому.
                 int slot = _attackSlots.IndexOf(dead);
                 if (slot >= 0) { _attackSlots[slot] = null; Log($"Слот атаки {slot} освободился (волк убит)"); }
@@ -1210,19 +1232,23 @@ public class WerewolfPackManager : MonoBehaviour
     }
 
     /// <summary>Разрешить атакующий прыжок: не чаще packJumpInterval на стаю,
-    /// и только волку с максимальным углом от взгляда игрока (лучшая позиция).</summary>
+    /// сравниваем только среди атакующих ту же цель и предпочитаем фронтального (меньше угол от взгляда).</summary>
     public bool RequestJump(NpcPerception asker)
     {
         if (Time.time < _nextJumpAllowed) return false;
         if (asker == null) { _nextJumpAllowed = Time.time + packJumpInterval; return true; }
 
+        Transform target = asker.player;
         float myAngle = asker.AngleFromPlayerGaze;
-        for (int i = 0; i < _wolves.Count; i++)
+        for (int i = 0; i < _attackSlots.Count; i++)
         {
-            var w = _wolves[i];
-            if (w == null || !w.IsAlive || w.Transform == asker.transform) continue;
+            var w = _attackSlots[i];
+            if (w == null || !w.IsAlive || w.Transform == null || w.Transform == asker.transform) continue;
+            if (IsOrbitSlot(i)) continue;
             var p = w.Transform.GetComponent<NpcPerception>();
-            if (p != null && p.AngleFromPlayerGaze > myAngle + 1f) return false; // есть волк в позиции лучше
+            if (p == null || p.player != target) continue;
+            // При фронтальном бое (noBackstab) приоритет у атакующего ближе к фронту цели.
+            if (p.AngleFromPlayerGaze + 10f < myAngle) return false;
         }
 
         _nextJumpAllowed = Time.time + packJumpInterval;
@@ -2051,7 +2077,7 @@ public class WerewolfPackManager : MonoBehaviour
         if (record != null && record.mode == PresenceMode.Virtual) return;
         var duty = t.GetComponent<WolfDuty>();
         if (duty == null || duty.live) return;
-        duty.AdvanceAbstract();
+        // Движение абстрактного волка ведёт WolfDuty.Update каждый кадр — здесь только синхронизируем позицию.
         if (record != null)
             record.virtualPosition = t.position;
     }
@@ -2081,15 +2107,34 @@ public class WerewolfPackManager : MonoBehaviour
 
         if (_phase == PackPhase.Hunt)
         {
-            int retinueHave = 0, patrolHave = 0;
+            int retinueHave = 0, patrolHave = 0, nonAlphaCount = 0;
             for (int i = 0; i < alive.Count; i++)
             {
-                if (!_job.TryGetValue(alive[i].Transform, out var job)) continue;
+                var t = alive[i].Transform;
+                if (!IsAlphaTransform(t) && !IsDataOnly(t)) nonAlphaCount++;
+                if (!_job.TryGetValue(t, out var job)) continue;
                 if (job == Occupation.Retinue) retinueHave++;
                 else if (job == Occupation.Patrol) patrolHave++;
             }
 
-            int retinueNeed = alive.Count;
+            // Оставляем часть стаи под патруль гексов (чтобы свита не съедала 100%).
+            int patrolNeed = nonAlphaCount >= 2
+                ? Mathf.Min(patrolSlots, Mathf.Max(1, nonAlphaCount / 3))
+                : 0;
+            int retinueNeed = Mathf.Max(0, nonAlphaCount - patrolNeed);
+
+            // дырка в патруле (сначала добираем патрульных)
+            for (int i = 0; i < alive.Count && patrolHave < patrolNeed; i++)
+            {
+                var t = alive[i].Transform;
+                if (IsAlphaTransform(t) || IsDataOnly(t) || _job.ContainsKey(t)) continue;
+                int hex = patrolHave % OuterHexCount;
+                if (!PlaceOnPatrol(t, hex)) continue;
+                _job[t] = Occupation.Patrol;
+                _patrolHex[t] = hex;
+                BindOccupation(t, Occupation.Patrol, hex);
+                patrolHave++;
+            }
 
             // дырка в свите
             for (int i = 0; i < alive.Count && retinueHave < retinueNeed; i++)
@@ -2100,18 +2145,6 @@ public class WerewolfPackManager : MonoBehaviour
                 _job[t] = Occupation.Retinue;
                 BindOccupation(t, Occupation.Retinue, 0);
                 retinueHave++;
-            }
-
-            // дырка в патруле
-            for (int i = 0; i < alive.Count && patrolHave < patrolSlots; i++)
-            {
-                var t = alive[i].Transform;
-                if (IsAlphaTransform(t) || IsDataOnly(t) || _job.ContainsKey(t)) continue;
-                if (!PlaceOnPatrol(t, patrolHave)) continue;
-                _job[t] = Occupation.Patrol;
-                _patrolHex[t] = patrolHave;
-                BindOccupation(t, Occupation.Patrol, patrolHave);
-                patrolHave++;
             }
 
             // новичок без роли — охотник, альфа тоже
@@ -2125,7 +2158,7 @@ public class WerewolfPackManager : MonoBehaviour
             return;
         }
 
-        // мир: ~20% охотники, остальные свободные
+        // мир: ~20% охотники, часть — патруль внешних гексов (до patrolSlots), остальные свободные
         var assignable = new System.Collections.Generic.List<Transform>();
         for (int i = 0; i < alive.Count; i++)
         {
@@ -2136,14 +2169,17 @@ public class WerewolfPackManager : MonoBehaviour
 
         int hunterTarget = Mathf.RoundToInt(assignable.Count * 0.2f);
         var hunters = new System.Collections.Generic.List<Transform>();
+        var patrollers = new System.Collections.Generic.List<Transform>();
         var others = new System.Collections.Generic.List<Transform>();
         for (int i = 0; i < assignable.Count; i++)
         {
             var t = assignable[i];
-            if (_job.TryGetValue(t, out var job) && job == Occupation.Hunter)
-                hunters.Add(t);
-            else
-                others.Add(t);
+            if (_job.TryGetValue(t, out var job))
+            {
+                if (job == Occupation.Hunter) { hunters.Add(t); continue; }
+                if (job == Occupation.Patrol && !IsAlphaTransform(t)) { patrollers.Add(t); continue; }
+            }
+            others.Add(t);
         }
 
         while (hunters.Count > hunterTarget && hunters.Count > 0)
@@ -2159,12 +2195,45 @@ public class WerewolfPackManager : MonoBehaviour
             others.RemoveAt(last);
         }
 
+        int remainingNonAlpha = 0;
+        for (int i = 0; i < patrollers.Count; i++) remainingNonAlpha++;
+        for (int i = 0; i < others.Count; i++)
+            if (!IsAlphaTransform(others[i])) remainingNonAlpha++;
+
+        int patrolTarget = remainingNonAlpha > 0
+            ? Mathf.Min(patrolSlots, Mathf.Max(1, Mathf.RoundToInt(remainingNonAlpha * 0.5f)))
+            : 0;
+
+        while (patrollers.Count > patrolTarget && patrollers.Count > 0)
+        {
+            int last = patrollers.Count - 1;
+            others.Add(patrollers[last]);
+            patrollers.RemoveAt(last);
+        }
+        for (int i = others.Count - 1; i >= 0 && patrollers.Count < patrolTarget; i--)
+        {
+            if (IsAlphaTransform(others[i])) continue;
+            patrollers.Add(others[i]);
+            others.RemoveAt(i);
+        }
+
         for (int i = 0; i < hunters.Count; i++)
         {
             var t = hunters[i];
             _job[t] = Occupation.Hunter;
             _patrolHex.Remove(t);
             BindOccupation(t, Occupation.Hunter, 0);
+        }
+        for (int i = 0; i < patrollers.Count; i++)
+        {
+            var t = patrollers[i];
+            bool alreadyPatrol = _job.TryGetValue(t, out var prevJob) && prevJob == Occupation.Patrol && _patrolHex.ContainsKey(t);
+            int hex = alreadyPatrol ? _patrolHex[t] : (i % OuterHexCount);
+            if (!alreadyPatrol)
+                PlaceOnPatrol(t, hex);
+            _job[t] = Occupation.Patrol;
+            _patrolHex[t] = hex;
+            BindOccupation(t, Occupation.Patrol, hex);
         }
         for (int i = 0; i < others.Count; i++)
         {
@@ -2359,9 +2428,15 @@ public class WerewolfPackManager : MonoBehaviour
         {
             p = TreeSafe(t.gameObject, p, t);
             var cc = t.GetComponent<CharacterController>();
+            var dutyCheck = t.GetComponent<WolfDuty>();
+            bool restoreCc = cc != null && (cc.enabled || (dutyCheck != null && dutyCheck.live));
             if (cc != null) cc.enabled = false;
             if (t.gameObject.activeInHierarchy)
+            {
                 t.position = p;
+                Physics.SyncTransforms();
+            }
+            if (cc != null && restoreCc) cc.enabled = true;
             record.isMaterialized = t.gameObject.activeInHierarchy;
             record.virtualPosition = p;
         }
@@ -2610,6 +2685,8 @@ public class WerewolfPackManager : MonoBehaviour
     {
         if (record.transform != null)
         {
+            var duty = record.transform.GetComponent<WolfDuty>();
+            if (duty != null) duty.SetLive(false);
             if (record.transform.gameObject.activeSelf)
                 record.transform.gameObject.SetActive(false);
             if (!IsRestingBody(record.transform))
@@ -2646,7 +2723,11 @@ public class WerewolfPackManager : MonoBehaviour
         {
             t = _restingPool[_restingPool.Count - 1];
             _restingPool.RemoveAt(_restingPool.Count - 1);
-            if (t == null) return true;
+            if (t == null)
+            {
+                SetRestingCount(GetRestingCount() - 1);
+                return true;
+            }
             t.gameObject.SetActive(true);
             var cc = t.GetComponent<CharacterController>();
             if (cc != null) cc.enabled = false;
@@ -2694,9 +2775,21 @@ public class WerewolfPackManager : MonoBehaviour
         for (int i = 0; i < _virtualWolves.Count; i++)
         {
             var record = _virtualWolves[i];
-            if (record == null || record.occupation != Occupation.Patrol) continue;
+            if (record == null || record.mode != PresenceMode.Virtual) continue;
+            // Виртуальный охотник (далеко от игрока): идёт по охотничьей тропе от virtualPosition.
+            if (record.occupation == Occupation.Hunter)
+            {
+                Vector3 hp = record.virtualPosition;
+                if (HunterTrailNetwork.AdvanceVirtualHunter(record.id, record.transform, ref hp,
+                        Mathf.Max(0.2f, virtualAdvanceInterval), 3.1f))
+                    record.virtualPosition = hp;
+                continue;
+            }
+            if (record.occupation != Occupation.Patrol) continue;
             int prevPoint = record.pointIndex;
-            record.pointIndex = NextPatrolPoint(record.pointIndex);
+            var loopNet = WolfTrailNetwork.Instance;
+            if (loopNet == null || !loopNet.TryNextPatrolIndex(record.hexIndex, record.pointIndex, out record.pointIndex))
+                record.pointIndex = NextPatrolPoint(record.pointIndex);
             bool finishedLoop = record.pointIndex == 0 && prevPoint != 0;
             if (finishedLoop && Random.value < virtualHexHopChance)
             {
@@ -2707,6 +2800,9 @@ public class WerewolfPackManager : MonoBehaviour
                     _patrolHex[record.transform] = record.hexIndex;
             }
             Vector3 p = PatrolPoint(record.hexIndex, record.pointIndex);
+            var trailNet = WolfTrailNetwork.Instance;
+            if (trailNet != null && trailNet.TryGetPatrolPoint(record.hexIndex, record.pointIndex, out var tp, out _))
+                p = tp;
             if (record.isMaterialized && record.transform != null)
                 p.y = record.transform.position.y;
             else

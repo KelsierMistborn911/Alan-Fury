@@ -709,6 +709,79 @@ public class WolfTrailNetwork : MonoBehaviour
         }
     }
 
+    // ================= маршрут патруля по сети =================
+
+    readonly List<Vector3>[] _patrolLoops = new List<Vector3>[6];
+    int _patrolLoopVersion = -1;
+
+    /// <summary>
+    /// Точка кольца патруля внешнего гекса hexIndex (0..5) по контрольным точкам сети звериных троп
+    /// (контур центрального гекса + границы + внешний край вокруг этого гекса, по углу).
+    /// false — сеть не построена или кольцо не собралось: вызывающий берёт WerewolfPackManager.PatrolPoint.
+    /// </summary>
+    public bool TryGetPatrolPoint(int hexIndex, int pointIndex, out Vector3 point, out int count)
+    {
+        point = Vector3.zero;
+        count = 0;
+        if (!EnsureBuilt() || !_built) return false;
+        EnsurePatrolLoops();
+        int h = Mathf.Abs(hexIndex) % 6;
+        var loop = _patrolLoops[h];
+        if (loop == null || loop.Count < 3) return false;
+        count = loop.Count;
+        point = loop[Mathf.Abs(pointIndex) % count];
+        return true;
+    }
+
+    /// <summary>Следующая точка кольца патруля по сети. false — сети/кольца нет.</summary>
+    public bool TryNextPatrolIndex(int hexIndex, int pointIndex, out int next)
+    {
+        next = pointIndex;
+        if (!TryGetPatrolPoint(hexIndex, pointIndex, out _, out int count) || count <= 0) return false;
+        next = (Mathf.Abs(pointIndex) + 1) % count;
+        return true;
+    }
+
+    void EnsurePatrolLoops()
+    {
+        if (_patrolLoopVersion == Version) return;
+        _patrolLoopVersion = Version;
+        // тот же порядок внешних гексов, что WerewolfPackManager._dq/_dr
+        int[] dq = { 1, 1, 0, -1, -1, 0 };
+        int[] dr = { 0, -1, -1, 0, 1, 1 };
+        for (int h = 0; h < 6; h++)
+        {
+            if (_patrolLoops[h] == null) _patrolLoops[h] = new List<Vector3>(64);
+            var loop = _patrolLoops[h];
+            loop.Clear();
+            Vector3 n = HexToWorld(_cq + dq[h], _cr + dr[h], _hexSize);
+            float maxD = _hexSize * 1.08f;
+            var idx = new List<int>();
+            for (int s = 0; s < _segments.Count; s++)
+            {
+                var seg = _segments[s];
+                if (seg.kind == SegmentKind.Spoke || seg.points == null) continue;
+                for (int k = 0; k < seg.points.Length; k++)
+                {
+                    int pi = seg.points[k];
+                    if (pi < 0 || pi >= _pos.Count) continue;
+                    if (FlatDist(_pos[pi], n) > maxD) continue;
+                    if (!idx.Contains(pi)) idx.Add(pi);
+                }
+            }
+            idx.Sort((a, b) => Mathf.Atan2(_pos[a].z - n.z, _pos[a].x - n.x)
+                .CompareTo(Mathf.Atan2(_pos[b].z - n.z, _pos[b].x - n.x)));
+            for (int k = 0; k < idx.Count; k++)
+            {
+                Vector3 pt = _pos[idx[k]];
+                if (loop.Count > 0 && FlatDist(loop[loop.Count - 1], pt) < 1.5f) continue;
+                loop.Add(pt);
+            }
+            if (loop.Count > 2 && FlatDist(loop[0], loop[loop.Count - 1]) < 1.5f)
+                loop.RemoveAt(loop.Count - 1);
+        }
+    }
+
     // ================= гизмо =================
 
     Color KindColor(SegmentKind k)

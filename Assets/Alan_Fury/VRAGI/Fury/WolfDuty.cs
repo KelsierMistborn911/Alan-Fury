@@ -152,9 +152,56 @@ public class WolfDuty : MonoBehaviour
         if (notice != null) notice.enabled = on;
     }
 
+    [Tooltip("Живой патруль: точка кольца считается пройденной ближе этого (м).")]
+    public float patrolArriveDistance = 4f;
+
     int _patrolIndex;
     bool _onPatrol;
     float _nextReport;
+
+    /// <summary>
+    /// WolfDuty ведёт этого живого волка сам (патруль или охотник): WerewolfHuntPatrol тогда не вызывает MoveTo.
+    /// false — WolfDuty нет, волк далеко (!live) или занят боем/слежкой (тогда двигают боевые скрипты).
+    /// </summary>
+    public static bool DrivesMove(Component c)
+    {
+        if (c == null) return false;
+        var d = c.GetComponent<WolfDuty>();
+        if (d == null || !d.isActiveAndEnabled || !d.live) return false;
+        if (d._stats == null) d._stats = d.GetComponent<WerewolfStats>();
+        if (d._stats != null && !d._stats.IsAlive) return false;
+        if (d.GetComponent<WerewolfPackManager>() != null) return false;
+        var pack = WerewolfPackManager.Instance;
+        if (pack == null || d.locomotion == null) return false;
+        if (Time.time < d._restUntil) return false;
+        var brain = d.GetComponent<WerewolfBrain>();
+        bool ignoring = brain != null && brain.IgnoringPlayer;
+        if (!ignoring)
+        {
+            if (pack.Phase == WerewolfPackManager.PackPhase.Hunt) return false;
+            if (d.perception != null && d.perception.IsLocked) return false;
+        }
+        pack.GetOccupation(d.transform, out var job, out _);
+        return job == WerewolfPackManager.Occupation.Patrol || job == WerewolfPackManager.Occupation.Hunter;
+    }
+
+    // ---------- патруль по сети звериных троп (запасной вариант — PatrolPoint менеджера) ----------
+
+    Vector3 PatrolGoal(WerewolfPackManager pack, int index)
+    {
+        var net = WolfTrailNetwork.Instance;
+        if (net != null && net.TryGetPatrolPoint(_patrolHex, index, out var p, out _))
+            return p;
+        return pack.PatrolPoint(_patrolHex, index);
+    }
+
+    int NextPatrolIndex(WerewolfPackManager pack)
+    {
+        var net = WolfTrailNetwork.Instance;
+        if (net != null && net.TryNextPatrolIndex(_patrolHex, _patrolIndex, out int next))
+            return next;
+        return pack.NextPatrolPoint(_patrolIndex);
+    }
 
     public void BeginPatrol(int hex)
     {
@@ -179,11 +226,11 @@ public class WolfDuty : MonoBehaviour
             {
                 _patrolIndex = 0;
                 _onPatrol = true;
-                var start = pack.PatrolPoint(_patrolHex, 0);
+                var start = PatrolGoal(pack, 0);
                 start.y = transform.position.y;
                 transform.position = start;
             }
-            _goal = pack.PatrolPoint(_patrolHex, _patrolIndex);
+            _goal = PatrolGoal(pack, _patrolIndex);
             TryReport(pack);
         }
         else if (_goal == Vector3.zero || Time.time >= _nextGoal)
@@ -195,7 +242,7 @@ public class WolfDuty : MonoBehaviour
         if (dist < 6f)
         {
             if (_job == WerewolfPackManager.Occupation.Patrol)
-                _patrolIndex = pack.NextPatrolPoint(_patrolIndex);
+                _patrolIndex = NextPatrolIndex(pack);
             else
                 PickGoal(pack);
             return;
@@ -218,7 +265,9 @@ public class WolfDuty : MonoBehaviour
         if (!live)
         {
             AdvanceAbstract();
+#if UNITY_EDITOR
             DrawFarCircle();
+#endif
             return;
         }
         if (GetComponent<WerewolfPackManager>() != null) return;
@@ -247,14 +296,25 @@ public class WolfDuty : MonoBehaviour
             _goal = trailGoal;
 
         if (_job == WerewolfPackManager.Occupation.Patrol)
+        {
+            // Живой патруль ведёт WolfDuty (раньше — WerewolfHuntPatrol по своим точкам): по кольцу сети звериных троп.
+            if (!_onPatrol) { _patrolIndex = 0; _onPatrol = true; }
+            _goal = PatrolGoal(pack, _patrolIndex);
+            Vector3 toGoal = _goal - transform.position;
+            toGoal.y = 0f;
+            if (toGoal.magnitude < patrolArriveDistance)
+            {
+                _patrolIndex = NextPatrolIndex(pack);
+                _goal = PatrolGoal(pack, _patrolIndex);
+            }
             TryReport(pack);
+        }
 
         float speed = _job == WerewolfPackManager.Occupation.Patrol ? 2.2f : 3.1f;
-        if (patrol != null && patrol.enabled && _job == WerewolfPackManager.Occupation.Patrol)
-            return;
         locomotion.MoveTo(_goal, speed, Time.deltaTime);
     }
 
+#if UNITY_EDITOR
     void DrawFarCircle()
     {
         float r = perception != null && perception.sightRange > 1f ? perception.sightRange : 24f;
@@ -270,6 +330,7 @@ public class WolfDuty : MonoBehaviour
             prev = next;
         }
     }
+#endif
 
     void PickGoal(WerewolfPackManager pack)
     {
@@ -278,7 +339,7 @@ public class WolfDuty : MonoBehaviour
         {
             case WerewolfPackManager.Occupation.Patrol:
                 if (!_onPatrol) { _patrolIndex = 0; _onPatrol = true; }
-                _goal = pack.PatrolPoint(_patrolHex, _patrolIndex);
+                _goal = PatrolGoal(pack, _patrolIndex);
                 break;
             case WerewolfPackManager.Occupation.Hunter:
                 // Охотничья тропа (HunterTrailNetwork): из пущи наружу и обратно той же тропой.

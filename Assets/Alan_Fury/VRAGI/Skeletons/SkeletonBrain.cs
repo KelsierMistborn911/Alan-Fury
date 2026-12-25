@@ -81,7 +81,7 @@ public class SkeletonBrain : MonoBehaviour
     public Mode CurrentMode { get; private set; } = Mode.Idle;
     public Transform CurrentTarget { get; private set; }
     public bool ExternalControl { get; private set; }
-    public bool IsCaptain => squad != null && squad.HasArchers;
+    public bool IsCaptain => squad != null && (squad.HasArchers || squad.HasSpearmen);
     public bool IsGuarding => Time.time < _guardUntil;
 
     public static readonly List<SkeletonBrain> Alive = new List<SkeletonBrain>(8);
@@ -240,7 +240,7 @@ public class SkeletonBrain : MonoBehaviour
         ExternalControl = true;
         CurrentTarget = IsTargetAlive(target) ? target : null;
         if (IsCaptain && CurrentTarget != null)
-            squad.SetThreat(CurrentTarget);
+            squad.DesignateTarget(CurrentTarget);
     }
 
     public void CommandIdle()
@@ -258,18 +258,19 @@ public class SkeletonBrain : MonoBehaviour
         if (CurrentTarget != null && !IsTargetAlive(CurrentTarget))
             CurrentTarget = null;
 
-        squad.SetThreat(CurrentTarget);
-
         if (CurrentTarget != null)
         {
             CurrentMode = Mode.Combat;
             float dist = FlatDist(transform.position, CurrentTarget.position);
             float reach = ResolveReach();
 
-            if (squad.NeedsReform(CurrentTarget))
-                squad.FormRankToward(CurrentTarget);
-            else if (squad.CanVolley)
-                squad.OrderVolley(CurrentTarget);
+            squad.DesignateTarget(CurrentTarget);
+            if (squad.CurrentForm != SkeletonSquad.Form.Rank)
+                squad.OrderBattle();
+            if (squad.HasArchers)
+                squad.OrderVolleyMode(true);
+            if (squad.HasSpearmen && dist < squad.engageRange * 0.7f)
+                squad.OrderAttackMode(true);
 
             float melee = Mathf.Max(meleeEngage, reach + 1.2f);
             if (dist <= melee)
@@ -294,7 +295,9 @@ public class SkeletonBrain : MonoBehaviour
         }
 
         CurrentMode = HasPatrolWork() ? Mode.Patrol : Mode.Idle;
-        squad.MarchAssignedRoute();
+        squad.OrderMarching();
+        squad.OrderVolleyMode(false);
+        squad.OrderAttackMode(false);
         FollowPoint(squad.GetEscortPoint(), patrolGait);
     }
 

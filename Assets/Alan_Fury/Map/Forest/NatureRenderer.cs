@@ -42,6 +42,8 @@ public class NatureRenderer : MonoBehaviour
     [Header("Live")]
     public int liveCheckEveryNFrames = 12;
     public Transform liveRoot;
+    [Header("Отладка")]
+    public bool verboseLogs = false;
     [Header("Gizmo")]
     [Tooltip("Буква T на клетках с деревом. Жёлтая — клетка в поле зрения.")]
     public bool drawTreeLetters = false;
@@ -261,7 +263,7 @@ public class NatureRenderer : MonoBehaviour
                 _fade.Remove(_fadeDrop[i]);
             _fadeSeen.Clear();
         }
-        if (Time.unscaledTime >= _nextSummary)
+        if (verboseLogs && Time.unscaledTime >= _nextSummary)
         {
             _nextSummary = Time.unscaledTime + 8f;
             Debug.Log($"[AF.Load] NatureRenderer cache stamp={_cacheStamp} sector={_cachePcx},{_cachePcz} r={_cacheR} matrices={_lastRebuildMatrices} rebuild={_lastRebuildMs:0.0}ms");
@@ -300,7 +302,8 @@ public class NatureRenderer : MonoBehaviour
         _cacheR = r;
         _lastRebuildMatrices = total;
         _lastRebuildMs = (Time.realtimeSinceStartup - t0) * 1000f;
-        Debug.Log($"[AF.Load] NatureRenderer.RebuildDrawCache {_lastRebuildMs:0.0}ms matrices={total} stamp={stamp} sector={pcx},{pcz} r={r}");
+        if (verboseLogs)
+            Debug.Log($"[AF.Load] NatureRenderer.RebuildDrawCache {_lastRebuildMs:0.0}ms matrices={total} stamp={stamp} sector={pcx},{pcz} r={r}");
     }
     private void RefreshVisibleCenters()
     {
@@ -358,13 +361,15 @@ public class NatureRenderer : MonoBehaviour
     private void DrawFadingOne(NaturePlacement.NatureVariant v, Matrix4x4 root, float t,
         UnityEngine.Rendering.ShadowCastingMode shadows)
     {
+        if (_oneBlock == null) _oneBlock = new MaterialPropertyBlock();
         bool ghost = t >= 1f;
         if (!ghost)
         {
-            DrawOne(v, root, v.propertyBlock, shadows, false);
+            // Фаза затемнения на родном материале (без аллокаций материалов)
+            float dark = Mathf.Lerp(1f, 0.35f, Mathf.Clamp01(t));
+            DrawOneDarkened(v, root, dark, shadows);
             return;
         }
-        if (_oneBlock == null) _oneBlock = new MaterialPropertyBlock();
         _oneBlock.Clear();
         float u = t - 1f;
         float alpha = Mathf.Lerp(0.12f, seeThroughAlpha, u);
@@ -373,6 +378,37 @@ public class NatureRenderer : MonoBehaviour
         _oneBlock.SetColor("_Color", c);
         _oneBlock.SetColor("_BaseColor", c);
         DrawOne(v, root, _oneBlock, UnityEngine.Rendering.ShadowCastingMode.Off, true);
+    }
+    private void DrawOneDarkened(NaturePlacement.NatureVariant v, Matrix4x4 root, float darkMult,
+        UnityEngine.Rendering.ShadowCastingMode shadows)
+    {
+        if (v.parts == null) return;
+        for (int p = 0; p < v.parts.Count; p++)
+        {
+            var part = v.parts[p];
+            if (part.mesh == null || part.material == null) continue;
+            Material mat = part.material;
+            _oneBlock.Clear();
+            Color baseCol = mat.HasProperty(BaseColorId) ? mat.GetColor(BaseColorId) : Color.white;
+            Color tint = new Color(
+                baseCol.r * todTint.r * darkMult,
+                baseCol.g * todTint.g * darkMult,
+                baseCol.b * todTint.b * darkMult,
+                baseCol.a);
+            _oneBlock.SetColor(BaseColorId, tint);
+            _oneBlock.SetColor(ColorId, tint);
+            Matrix4x4 mtx = part.localToRoot.isIdentity ? root : root * part.localToRoot;
+            int sub = part.submesh;
+            if (sub < 0 || sub >= part.mesh.subMeshCount) sub = 0;
+            bool pixelizer = mat.shader != null && mat.shader.name.IndexOf("ProPixelizer", System.StringComparison.Ordinal) >= 0;
+            if (pixelizer)
+                Graphics.DrawMesh(part.mesh, mtx, mat, 0, null, sub, _oneBlock, shadows, false);
+            else
+            {
+                _oneSlice[0] = mtx;
+                Graphics.DrawMeshInstanced(part.mesh, sub, mat, _oneSlice, 1, _oneBlock, shadows, false);
+            }
+        }
     }
     private void DrawParts(NaturePlacement.NatureVariant v, List<Matrix4x4> roots,
         MaterialPropertyBlock block, UnityEngine.Rendering.ShadowCastingMode shadows, bool ghost)

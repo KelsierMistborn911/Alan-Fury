@@ -570,6 +570,9 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   archerPrefab: {fileID: 0}
+  spearmanPrefab: {fileID: 1608718904068862777, guid: 1071f91fceb143459aa9c500544cea95, type: 3}
+  spearmanCount: 20
+  existingSpearmen: []
   archerCount: 12
   existingArchers: []
   orderPoints: []

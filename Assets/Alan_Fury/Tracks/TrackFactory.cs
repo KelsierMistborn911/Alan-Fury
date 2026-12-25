@@ -8,6 +8,12 @@ public static class TrackFactory
 {
     static Transform _root;
 
+    /// <summary>Забыть корень (смена сцены): при следующем спавне найдётся / создастся заново.</summary>
+    public static void ResetRoot()
+    {
+        _root = null;
+    }
+
     public static Transform Root
     {
         get

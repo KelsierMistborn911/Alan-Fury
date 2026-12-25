@@ -11,8 +11,8 @@ using UnityEngine;
 /// </summary>
 public static class TrackRegistry
 {
-    /// <summary>Время жизни точки по умолчанию (с), если цепочка не задала своё.</summary>
-    public static float DefaultPointLifetime = 110f;
+    /// <summary>Время жизни точки по умолчанию (с), если цепочка не задала своё. ≤0 — следы живут до конца сессии.</summary>
+    public static float DefaultPointLifetime = 0f;
 
     /// <summary>Интервал тика очистки по умолчанию (с).</summary>
     public static float DefaultCleanupInterval = 1f;

@@ -404,7 +404,7 @@ public class SpriteVegetationPlacer : MonoBehaviour
     [Tooltip("Проверка стриминга раз в N кадров, пока всё запечено.")]
     public int streamCheckEveryNFrames = 20;
     [Tooltip("Писать [AF.Load] StreamBake в консоль.")]
-    public bool logBake = true;
+    public bool logBake = false;
 
     [Header("Streaming: кусты (подлесок группами)")]
     [Tooltip("true — bush / berry_bush растут группами (пятна 3–7 кустов) и не попадают в обычный выбор по клеткам. false — как раньше, по одному.")]
@@ -650,7 +650,8 @@ public class SpriteVegetationPlacer : MonoBehaviour
         _sBatches = new Matrix4x4[n][][];
         _sTypesReady = true;
         _sDrawDirty = true;
-        Debug.Log($"[AF.Load] SpriteVegetationPlacer(streaming): типов {valid}/{n}, density={streamDensity}, sector={_sSector}, tile={_sTs}");
+        if (logBake)
+            Debug.Log($"[AF.Load] SpriteVegetationPlacer(streaming): типов {valid}/{n}, density={streamDensity}, sector={_sSector}, tile={_sTs}");
         return true;
     }
 
@@ -730,7 +731,7 @@ public class SpriteVegetationPlacer : MonoBehaviour
         }
         _sRot = r;
         _sRotReady = found || !useCameraRotation;
-        if (_sRotReady)
+        if (_sRotReady && logBake)
             Debug.Log($"[AF.Load] SpriteVegetationPlacer(streaming): поворот спрайта {_sRot.eulerAngles}");
     }
 

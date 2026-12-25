@@ -842,7 +842,7 @@ MonoBehaviour:
   terrainBuilder: {fileID: 519772225}
   mapGrid: {fileID: 519772226}
   leshiy: {fileID: 0}
-  forest: {fileID: 0}
+  forest: {fileID: 11400000, guid: a8d34efd0f2c4b249a25429f6b0bff1a, type: 2}
   layers:
   - name: "\u041E\u0441\u043D\u043E\u0432\u043D\u043E\u0439 \u043B\u0435\u0441"
     kind: 0
@@ -1762,7 +1762,7 @@ MonoBehaviour:
   sectorsPerFrame: 1
   bakeBudgetMs: 2
   streamCheckEveryNFrames: 20
-  logBake: 1
+  logBake: 0
   bushClusters: 1
   bushScaleMul: 1.45
   bushClusterSpacing: 5

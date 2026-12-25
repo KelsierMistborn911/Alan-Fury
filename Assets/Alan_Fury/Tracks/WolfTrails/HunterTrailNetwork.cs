@@ -100,12 +100,14 @@ public class HunterTrailNetwork : MonoBehaviour
 
     // ---------- данные ----------
     readonly List<Vector3> _keys = new List<Vector3>(6);
-    readonly Dictionary<Transform, Outing> _outings = new Dictionary<Transform, Outing>();
-    readonly Dictionary<Transform, float> _homeRest = new Dictionary<Transform, float>();
-    readonly Dictionary<Transform, Vector3> _homePoint = new Dictionary<Transform, Vector3>();
+    readonly Dictionary<object, Outing> _outings = new Dictionary<object, Outing>();
+    readonly Dictionary<object, float> _homeRest = new Dictionary<object, float>();
+    readonly Dictionary<object, Vector3> _homePoint = new Dictionary<object, Vector3>();
+    // выходы виртуальных охотников без тела (ключ VirtualId)
+    readonly Dictionary<object, Outing> _vOutings = new Dictionary<object, Outing>();
     readonly List<HunterTrail> _history = new List<HunterTrail>();
     readonly List<HunterTrail> _preview = new List<HunterTrail>();
-    readonly List<Transform> _tmp = new List<Transform>();
+    readonly List<object> _tmp = new List<object>();
 
     int _cq, _cr;
     float _hexSize = 200f;
@@ -186,8 +188,9 @@ public class HunterTrailNetwork : MonoBehaviour
         _tmp.Clear();
         foreach (var kv in _outings)
         {
-            var t = kv.Key;
-            if (t == null || (pack != null && !pack.IsHunter(t))) _tmp.Add(t);
+            if (kv.Key is VirtualId) continue; // выход без тела: снимается, когда тропа закончена не будет — чистим ниже по возрасту
+            var t = kv.Key as Transform;
+            if (t == null || (pack != null && !pack.IsHunter(t))) _tmp.Add(kv.Key);
         }
         for (int i = 0; i < _tmp.Count; i++)
         {
@@ -199,7 +202,10 @@ public class HunterTrailNetwork : MonoBehaviour
         }
         _tmp.Clear();
         foreach (var kv in _homeRest)
-            if (kv.Key == null || (pack != null && !pack.IsHunter(kv.Key))) _tmp.Add(kv.Key);
+        {
+            var t = kv.Key as Transform;
+            if (t == null || (pack != null && !pack.IsHunter(t))) _tmp.Add(kv.Key);
+        }
         for (int i = 0; i < _tmp.Count; i++) { _homeRest.Remove(_tmp[i]); _homePoint.Remove(_tmp[i]); }
     }
 
@@ -215,14 +221,109 @@ public class HunterTrailNetwork : MonoBehaviour
         goal = Vector3.zero;
         var net = Instance;
         if (net == null || !net.isActiveAndEnabled || !net.useForHunters || wolf == null) return false;
-        return net.GoalFor(wolf, out goal);
+        return net.GoalFor(wolf, wolf.position, out goal);
     }
 
-    bool GoalFor(Transform wolf, out Vector3 goal)
+    /// <summary>
+    /// Виртуальный охотник (режим Virtual: тело выключено, позиция — record.virtualPosition).
+    /// Продвигает выход по охотничьей тропе на speed*dt: наружу, пауза на дальнем конце, обратно, отдых.
+    /// Ключ выхода — Transform тела (он сохраняется у записи и когда тело выключено), поэтому после
+    /// материализации волк продолжает тот же выход. hunterId — запасной стабильный ключ, если тела нет.
+    /// false — сети нет или она выключена.
+    /// </summary>
+    public static bool AdvanceVirtualHunter(int hunterId, Transform body, ref Vector3 virtualPosition, float dt, float speed)
+    {
+        var net = Instance;
+        if (net == null || !net.isActiveAndEnabled || !net.useForHunters) return false;
+        object key = body != null ? (object)body : new VirtualId(hunterId);
+        Vector3 pos = virtualPosition;
+        if (!net.GoalFor(key, pos, out var goal)) return false;
+        Vector3 to = goal - pos;
+        to.y = 0f;
+        float dist = to.magnitude;
+        if (dist > 0.05f)
+        {
+            float step = Mathf.Min(dist, Mathf.Max(0f, speed) * Mathf.Max(0f, dt));
+            pos += to / dist * step;
+        }
+        virtualPosition = pos;
+        return true;
+    }
+
+    sealed class VirtualId : System.IEquatable<VirtualId>
+    {
+        public readonly int id;
+        public VirtualId(int id) { this.id = id; }
+        public bool Equals(VirtualId o) => o != null && o.id == id;
+        public override bool Equals(object o) => Equals(o as VirtualId);
+        public override int GetHashCode() => id;
+    }
+
+    /// <summary>Ближайшая точка активной или недавно завершённой охотничьей тропы (для осмотра игроком).</summary>
+    public struct HunterTrailSample
+    {
+        public Vector3 point;
+        /// <summary>Направление вдоль тропы наружу (XZ, единичное).</summary>
+        public Vector3 direction;
+        public float distance;
+        public bool active;
+        public bool returning;
+        /// <summary>Time.time завершения выхода; -1 для активного.</summary>
+        public float endedAt;
+    }
+
+    public bool TryFindNearestTrail(Vector3 world, float maxDist, out HunterTrailSample sample)
+    {
+        sample = new HunterTrailSample { distance = float.MaxValue, endedAt = -1f };
+        bool found = false;
+        foreach (var kv in _outings)
+        {
+            var o = kv.Value;
+            if (o == null || o.trail == null) continue;
+            if (ConsiderTrail(o.trail, world, maxDist, true, o.returning, ref sample)) found = true;
+        }
+        foreach (var kv in _vOutings)
+        {
+            var o = kv.Value;
+            if (o == null || o.trail == null) continue;
+            if (ConsiderTrail(o.trail, world, maxDist, true, o.returning, ref sample)) found = true;
+        }
+        for (int i = 0; i < _history.Count; i++)
+            if (ConsiderTrail(_history[i], world, maxDist, false, false, ref sample)) found = true;
+        return found;
+    }
+
+    static bool ConsiderTrail(HunterTrail t, Vector3 world, float maxDist, bool active, bool returning, ref HunterTrailSample sample)
+    {
+        if (t == null || t.points.Count < 2) return false;
+        bool better = false;
+        for (int i = 0; i < t.points.Count - 1; i++)
+        {
+            Vector3 a = t.points[i], b = t.points[i + 1];
+            float abx = b.x - a.x, abz = b.z - a.z;
+            float ab2 = abx * abx + abz * abz;
+            float u = ab2 < 0.0001f ? 0f : Mathf.Clamp01(((world.x - a.x) * abx + (world.z - a.z) * abz) / ab2);
+            Vector3 q = new Vector3(a.x + abx * u, Mathf.Lerp(a.y, b.y, u), a.z + abz * u);
+            float d = FlatDist(world, q);
+            if (d > maxDist || d >= sample.distance) continue;
+            Vector3 dir = new Vector3(abx, 0f, abz);
+            if (dir.sqrMagnitude > 0.0001f) dir.Normalize(); else dir = Vector3.forward;
+            sample.point = q;
+            sample.direction = dir;
+            sample.distance = d;
+            sample.active = active;
+            sample.returning = returning;
+            sample.endedAt = active ? -1f : t.endedAt;
+            better = true;
+        }
+        return better;
+    }
+
+    bool GoalFor(object wolf, Vector3 pos, out Vector3 goal)
     {
         goal = Vector3.zero;
+        if (wolf == null) return false;
         if (!EnsureKeys()) return false;
-        Vector3 pos = wolf.position;
 
         // отдых в ключевой точке после возврата
         if (_homeRest.TryGetValue(wolf, out float until))
@@ -239,7 +340,7 @@ public class HunterTrailNetwork : MonoBehaviour
 
         if (!_outings.TryGetValue(wolf, out var o) || o.trail == null)
         {
-            o = StartOuting(wolf);
+            o = StartOuting(wolf, pos);
             if (o == null) return false;
             _outings[wolf] = o;
         }
@@ -280,7 +381,7 @@ public class HunterTrailNetwork : MonoBehaviour
         return true;
     }
 
-    Outing StartOuting(Transform wolf)
+    Outing StartOuting(object wolf, Vector3 from)
     {
         if (_keys.Count == 0) return null;
         int seed;
@@ -292,7 +393,7 @@ public class HunterTrailNetwork : MonoBehaviour
         float bd = float.MaxValue, sd = float.MaxValue;
         for (int i = 0; i < _keys.Count; i++)
         {
-            float d = FlatDist(wolf.position, _keys[i]);
+            float d = FlatDist(from, _keys[i]);
             if (d < bd) { sd = bd; second = best; bd = d; best = i; }
             else if (d < sd) { sd = d; second = i; }
         }
@@ -300,7 +401,7 @@ public class HunterTrailNetwork : MonoBehaviour
 
         var trail = BuildTrail(key, seed, _outingCounter);
         if (trail == null || trail.points.Count < 2) return null;
-        trail.owner = wolf;
+        trail.owner = wolf as Transform;
         return new Outing { trail = trail, index = 0, returning = false, restUntil = 0f };
     }
 
@@ -634,11 +735,12 @@ public class HunterTrailNetwork : MonoBehaviour
                 if (o == null || o.trail == null) continue;
                 var col = o.returning ? returnColor : outColor;
                 DrawTrail(o.trail, col, up, true);
-                if (kv.Key != null)
+                var kt = kv.Key as Transform;
+                if (kt != null)
                 {
                     // охотник → его текущая точка
                     Gizmos.color = col;
-                    Vector3 w = kv.Key.position + Vector3.up * 1.5f;
+                    Vector3 w = kt.position + Vector3.up * 1.5f;
                     Gizmos.DrawLine(w, o.trail.points[o.index] + up);
                     Gizmos.DrawWireCube(w, Vector3.one * 2f);
                 }
@@ -702,7 +804,8 @@ public class HunterTrailNetwork : MonoBehaviour
                 var o = kv.Value;
                 if (o == null || o.trail == null) continue;
                 var p = o.trail.points[o.trail.points.Count - 1];
-                string who = kv.Key != null ? kv.Key.name : "?";
+                var kt = kv.Key as Transform;
+                string who = kt != null ? kt.name : "виртуальный";
                 UnityEditor.Handles.Label(p + Vector3.up * 6f,
                     $"Охотник {who}: {(o.returning ? "обратно" : "наружу")}, {o.trail.hexes.Count} гекс., {o.trail.length:0} м", style);
             }

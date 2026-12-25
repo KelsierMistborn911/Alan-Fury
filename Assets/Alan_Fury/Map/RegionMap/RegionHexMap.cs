@@ -444,8 +444,8 @@ public class RegionHexMap : MonoBehaviour
 
     HexCell CreateHex(int q, int r, System.Random rnd, float small)
     {
-        float raw = forestBase + ((float)rnd.NextDouble() - 0.5f) * forestVariation;
-        float h = Mathf.Max(heightStep, Mathf.Round(raw / heightStep) * heightStep);
+        // Единая детерминированная высота по координатам (q, r) — синхронно с LocationStream.HexHeight.
+        float h = RegionLayout.HexBaseHeight(seed, q, r, forestBase, forestVariation, heightStep);
 
         // Позиция клетки — в центре её семёрки
         var cs = RegionLayout.CenterSmall(q, r);
@@ -1686,6 +1686,10 @@ public static class RegionLayout
     public static Vector2Int Cemetery;
     public static Vector2Int Swamp;
     public static Vector2Int Howling;
+    /// <summary>Единственный маленький гекс местности (q,r) — территория баньши.</summary>
+    public static Vector2Int BansheeHex;
+    /// <summary>Региональный супер-гекс, содержащий BansheeHex.</summary>
+    public static Vector2Int BansheeSuper;
     public static readonly List<Vector2Int> Road = new List<Vector2Int>();
 
     static readonly HashSet<Vector2Int> _roadGroves = new HashSet<Vector2Int>();
@@ -1693,6 +1697,25 @@ public static class RegionLayout
 
     static List<Vector3> _roadLine;
     static float _roadLineSize = -1f;
+
+    /// <summary>Детерминированный сид гекса (q, r), общий для RegionHexMap и LocationStream.</summary>
+    public static int HexSeed(int seed, int q, int r)
+    {
+        unchecked { return seed ^ (q * 73856093) ^ (r * 19349663); }
+    }
+
+    /// <summary>
+    /// Базовая высота гекса (q, r) — единая формула для региональной карты и локального стриминга.
+    /// На региональной карте поверх базовой высоты применяются SmoothEdgeHeights и LevelRoadHexes
+    /// (визуальное сглаживание стыков и дороги), а на местности — плавный бленд соседних гексов
+    /// (LocationStream.HeightAtWorld).
+    /// </summary>
+    public static float HexBaseHeight(int seed, int q, int r, float forestBase, float forestVariation, float heightStep)
+    {
+        var rnd = new System.Random(HexSeed(seed, q, r));
+        float raw = forestBase + ((float)rnd.NextDouble() - 0.5f) * forestVariation;
+        return Mathf.Max(heightStep, Mathf.Round(raw / heightStep) * heightStep);
+    }
 
     /// <summary>Радиус карты региона (RegionHexMap.radius). Поле малых гексов: span = radius*2+2.</summary>
     public static int RegionRadius = 9;
@@ -1756,8 +1779,31 @@ public static class RegionLayout
                 if (rnd.NextDouble() < RoadNeighborGroveChance) _roadGroves.Add(n);
             }
 
+        BansheeHex = PickBansheeHex();
+        BansheeSuper = SuperOf(BansheeHex.x, BansheeHex.y);
+
         _roadLine = null;
         _roadLineSize = -1f;
+    }
+
+    static Vector2Int PickBansheeHex()
+    {
+        var hc = CenterSmall(Howling.x, Howling.y);
+        for (int radius = 2; radius <= 3; radius++)
+        {
+            for (int dq = -radius; dq <= radius; dq++)
+            for (int dr = -radius; dr <= radius; dr++)
+            {
+                int q = hc.x + dq;
+                int r = hc.y + dr;
+                if (HexDist(hc.x, hc.y, q, r) != radius) continue;
+                if (IsHowlingArea(q, r)) continue;
+                var s = SuperOf(q, r);
+                if (IsSite(s) || Road.Contains(s) || IsEdgeHex(s.x, s.y)) continue;
+                return new Vector2Int(q, r);
+            }
+        }
+        return new Vector2Int(hc.x + 2, hc.y);
     }
 
     /// <summary>Извилистая лента деревня→храм в мировых (или визуальных) координатах. Один и тот же путь на карте региона и на местности.</summary>
@@ -1949,9 +1995,14 @@ public static class RegionLayout
 
     public static string KindAtTerrain(int q, int r)
     {
+        if (IsBansheeHex(q, r)) return "территория баньши";
         var s = SuperOf(q, r);
         return KindAt(s.x, s.y);
     }
+
+    /// <summary>Принадлежит ли маленький гекс местности (q,r) территории баньши (ровно 1 гекс).</summary>
+    public static bool IsBansheeHex(int q, int r)
+        => Seed != 0 && q == BansheeHex.x && r == BansheeHex.y;
 
     public static bool IsHowlingArea(int q, int r)
     {
